@@ -14,7 +14,15 @@ and the project adheres to
 
 ## [Unreleased]
 
-- Nothing worth mentioning right now.
+### Changed
+
+- The image that replaces a Mermaid code block is centered, as GitHub draws
+  the diagram: `release build` writes it as one HTML paragraph with
+  `align="center"`, which PyPI honors and Ansible Galaxy shows left-aligned.
+  `release quay description-set` keeps the Markdown image, because Quay shows
+  no raw HTML.
+- A text line directly before or after a replaced Mermaid block is separated
+  from the image by an empty line.
 
 
 ## [7.3.0] - 2026-11-29

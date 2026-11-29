@@ -190,4 +190,4 @@ def test_kroki_image_renders_as_a_linked_image_instead_of_mermaid_code() -> None
     assert page.links[-1:] == [UI + "/README.md#design"]
     assert [image["alt"] for image in page.images] == ["Diagram"]
     assert str(page.images[0]["src"]).startswith("https://kroki.example/mermaid/png/")
-    assert re.search(r'<a href="[^"]+"[^>]*><img ', text)
+    assert re.search(r'<p align="center"><a href="[^"]+"[^>]*><img ', text)

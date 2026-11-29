@@ -443,22 +443,34 @@ def test_absolute_anchors_with_stripped_html_keep_every_section_reachable() -> N
 
 
 KROKI = "https://kroki.example"
-_DIAGRAM = re.compile(
-    r"\[!\[Diagram\]\(" + re.escape(KROKI) + r"/mermaid/png/([A-Za-z0-9_=-]+)\)\]"
-    r"\(([^)\s]+)\)"
+_PAYLOAD = re.escape(KROKI) + r"/mermaid/png/(?P<payload>[A-Za-z0-9_=-]+)"
+# The centered HTML paragraph, and the Markdown image where HTML is stripped.
+_CENTERED = re.compile(
+    r'<p align="center"><a href="(?P<link>[^"]+)"><img src="'
+    + _PAYLOAD
+    + r'" alt="Diagram"></a></p>'
 )
+_IMAGE = re.compile(r"\[!\[Diagram\]\(" + _PAYLOAD + r"\)\]\((?P<link>[^)\s]+)\)")
 
 
-def diagrams(text: str) -> list[tuple[str, str]]:
+def diagrams(text: str, form: re.Pattern[str] = _CENTERED) -> list[tuple[str, str]]:
     """Each diagram image in a prepared text: its Mermaid source and its link.
 
     The payload is decoded, not compared, because its bytes depend on the zlib
     implementation of the interpreter.
     """
     return [
-        (zlib.decompress(base64.urlsafe_b64decode(payload)).decode("utf-8"), link)
-        for payload, link in _DIAGRAM.findall(text)
+        (
+            zlib.decompress(base64.urlsafe_b64decode(match["payload"])).decode("utf-8"),
+            match["link"],
+        )
+        for match in form.finditer(text)
     ]
+
+
+def masked(text: str) -> str:
+    """A prepared text with each diagram image replaced by the name of its form."""
+    return _IMAGE.sub("IMAGE", _CENTERED.sub("CENTERED", text))
 
 
 def test_kroki_url_replaces_mermaid_blocks_with_linked_images() -> None:
@@ -472,9 +484,9 @@ def test_kroki_url_replaces_mermaid_blocks_with_linked_images() -> None:
         ("flowchart TD\n    a -->|é| b\n", f"{UI}/README.md"),
         ("pie\n", f"{UI}/README.md#the%20detail"),
     ]
-    assert _DIAGRAM.sub("IMAGE", output) == (
-        'Intro.\n\nIMAGE\n\n## Design<a id="design"></a>\n\n'
-        '### Detail<a id="the detail"></a>\n\nIMAGE\n\nAfter.\n\n'
+    assert masked(output) == (
+        'Intro.\n\nCENTERED\n\n## Design<a id="design"></a>\n\n'
+        '### Detail<a id="the detail"></a>\n\nCENTERED\n\nAfter.\n\n'
         "```sh\nmermaid\n```\n"
     )
     assert prepare(output, kroki_url=KROKI) == output
@@ -494,7 +506,7 @@ def test_kroki_images_keep_line_endings_and_draw_the_same_source(
     source += newline if final else ""
     output = prepare(source, kroki_url=KROKI)
     assert diagrams(output) == [("graph LR\n  a-->b\n", f"{UI}/README.md")]
-    assert _DIAGRAM.sub("IMAGE", output) == newline.join(["A", "", "IMAGE"]) + (
+    assert masked(output) == newline.join(["A", "", "CENTERED"]) + (
         newline if final else ""
     )
 
@@ -514,10 +526,8 @@ def test_kroki_images_survive_simplification_and_html_stripping() -> None:
         "[![badge](./badge.svg)](./page.md)\n\n```mermaid\npie\n```\n"
     )
     output = prepare(source, simplify_badges=True, strip_html=True, kroki_url=KROKI)
-    assert diagrams(output) == [("pie\n", f"{UI}/README.md#design")]
-    assert _DIAGRAM.sub("IMAGE", output) == (
-        f"## Design\n\n[badge]({UI}/page.md)\n\nIMAGE\n"
-    )
+    assert diagrams(output, _IMAGE) == [("pie\n", f"{UI}/README.md#design")]
+    assert masked(output) == (f"## Design\n\n[badge]({UI}/page.md)\n\nIMAGE\n")
 
 
 @pytest.mark.parametrize(
@@ -557,7 +567,7 @@ def test_kroki_refuses_a_mermaid_block_too_long_for_a_request() -> None:
         prepare(source, kroki_url=KROKI)
     output = prepare(source, kroki_url=KROKI, strict=False)
     assert diagrams(output) == [("pie\n", f"{UI}/README.md")]
-    assert output.startswith(f"Text\n\n```mermaid\ngraph LR\n{lines}```\n\n[![Diagram]")
+    assert output.startswith(f"Text\n\n```mermaid\ngraph LR\n{lines}```\n\n<p align=")
 
 
 @pytest.mark.parametrize(
@@ -566,3 +576,20 @@ def test_kroki_refuses_a_mermaid_block_too_long_for_a_request() -> None:
 def test_kroki_url_must_be_an_absolute_http_base(value: str) -> None:
     with pytest.raises(ValueError, match="URL bases must be absolute"):
         prepare("Text\n", kroki_url=value)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("strip_html", [False, True])
+def test_kroki_images_stand_apart_from_adjacent_text(
+    newline: str, strip_html: bool
+) -> None:
+    source = newline.join(["Before", "```mermaid", "pie", "```", "After", ""])
+    output = prepare(source, strip_html=strip_html, kroki_url=KROKI)
+    name = "IMAGE" if strip_html else "CENTERED"
+    assert masked(output) == newline.join(["Before", "", name, "", "After", ""])
+    assert prepare(output, strip_html=strip_html, kroki_url=KROKI) == output
+
+
+def test_kroki_image_escapes_its_link_as_an_html_attribute() -> None:
+    output = prepare('<a id="a&amp;b"></a>\n\n```mermaid\npie\n```\n', kroki_url=KROKI)
+    assert diagrams(output) == [("pie\n", f"{UI}/README.md#a&amp;b")]

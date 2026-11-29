@@ -546,11 +546,11 @@ def test_cli_kroki_url_replaces_mermaid_blocks(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith(
-        b'# T<a id="t"></a>\n\n[![Diagram](https://kroki.example/mermaid/png/'
+        b'# T<a id="t"></a>\n\n<p align="center">'
+        b'<a href="https://github.com/foundata/example/blob/main/README.md#t">'
+        b'<img src="https://kroki.example/mermaid/png/'
     )
-    assert result.stdout.endswith(
-        b")](https://github.com/foundata/example/blob/main/README.md#t)\n"
-    )
+    assert result.stdout.endswith(b'" alt="Diagram"></a></p>\n')
 
 
 def test_cli_kroki_url_refuses_a_nested_mermaid_block_under_strict(

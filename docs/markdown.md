@@ -339,12 +339,26 @@ release markdown prepare \
   --output /tmp/example.md ./README.md
 ```
 
-Each Mermaid block becomes one line, an image that links to the document on
-the forge:
+Each Mermaid block becomes one line, a centered image that links to the
+document on the forge:
+
+```html
+<p align="center"><a href="https://github.com/foundata/example/blob/refs/tags/v1.0.0/README.md#design"><img src="https://kroki.io/mermaid/png/eNpLL0os..." alt="Diagram"></a></p>
+```
+
+GitHub centers a diagram, so the image is centered too. The line is HTML
+throughout, not Markdown inside an HTML element: Ansible Galaxy's renderer
+leaves Markdown inside a raw HTML block unparsed. PyPI keeps the alignment;
+Galaxy drops the `align` attribute and shows the image left-aligned. With
+[`--strip-html`](#optional-html-stripping), for a target that shows no raw
+HTML, the line is a Markdown image instead:
 
 ```markdown
 [![Diagram](https://kroki.io/mermaid/png/eNpLL0os...)](https://github.com/foundata/example/blob/refs/tags/v1.0.0/README.md#design)
 ```
+
+A text line directly before or after the block is separated from the image by
+an empty line.
 
 The image URL carries the diagram's source, compressed, so nothing is uploaded
 or fetched while preparing. The link goes to the last `<a id="…"></a>` anchor

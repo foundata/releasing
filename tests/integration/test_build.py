@@ -281,14 +281,13 @@ def test_build_replaces_mermaid_blocks_unless_the_declaration_switches_it_off(
         description = archive.read(metadata).decode()
     if service is None:
         assert "```mermaid\ngraph LR\n```" in description
-        assert "![Diagram]" not in description
+        assert 'alt="Diagram"' not in description
     else:
         assert "```mermaid" not in description
-        assert f"[![Diagram]({service}/mermaid/png/" in description
         assert (
-            ")](https://github.com/foundata/sample/blob/refs/tags/v1.0.0/README.md)"
-            in description
-        )
+            '<p align="center"><a href="https://github.com/foundata/sample/blob/'
+            f'refs/tags/v1.0.0/README.md"><img src="{service}/mermaid/png/'
+        ) in description
     assert "```mermaid" in (repository / "README.md").read_text(encoding="utf-8")
 
 

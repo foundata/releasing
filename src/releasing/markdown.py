@@ -435,13 +435,23 @@ def _kroki_image(source: str, base: str) -> str:
 
 
 def _diagram_images(
-    document: Document, *, kroki_url: str, ui_base: str, source_path: str
+    document: Document,
+    *,
+    kroki_url: str,
+    ui_base: str,
+    source_path: str,
+    centered: bool,
 ) -> tuple[list[str | None], list[tuple[int, str]]]:
     """Decide what replaces each Mermaid block, in document order.
 
     A block becomes an image from the Kroki service that links to the document
     under the UI base, at the last explicit anchor before the block. A block
     that cannot be replaced gets ``None`` and a problem at its position.
+
+    Centered, as the forge draws a diagram, the image is one HTML paragraph.
+    It is HTML throughout because a renderer such as Python-Markdown, which
+    Ansible Galaxy uses, leaves Markdown inside a raw HTML block unparsed.
+    Otherwise it is a Markdown image, for a target that shows no raw HTML.
     """
     anchors = [
         (tag.start, identifier)
@@ -470,12 +480,23 @@ def _diagram_images(
         target = _absolute(
             f"#{preceding[-1]}" if preceding else "", ui_base, source_path
         )
-        images.append(f"[![Diagram]({image})]({target})")
+        images.append(
+            '<p align="center">'
+            f'<a href="{html.escape(target, quote=True)}">'
+            f'<img src="{html.escape(image, quote=True)}" alt="Diagram"></a></p>'
+            if centered
+            else f"[![Diagram]({image})]({target})"
+        )
     return images, problems
 
 
 def _replace_diagrams(text: str, images: list[str | None]) -> str:
-    """Put each decided image in place of its Mermaid block, keeping line ends."""
+    """Put each decided image in place of its Mermaid block, keeping line ends.
+
+    The image stands alone: a text line directly before or after the block is
+    separated by an empty line, so it neither joins the image's paragraph nor
+    becomes part of its HTML block.
+    """
     diagrams = analyze(text).diagrams
     if len(diagrams) != len(images):
         raise ValueError("Mermaid blocks changed during transformation")
@@ -485,8 +506,21 @@ def _replace_diagrams(text: str, images: list[str | None]) -> str:
             continue
         block = text[diagram.start : diagram.end]
         ending = re.search(r"(?:\r\n?|\n)\Z", block)
+        newline = ending.group() if ending else ""
+        # Split on whole line endings, so that CRLF never counts as two.
+        preceding = re.split(r"\r\n|\r|\n", text[: diagram.start])[-2:-1]
+        following = re.split(r"\r\n|\r|\n", text[diagram.end :], maxsplit=1)[0]
+        before = not preceding or not preceding[0].strip()
+        after = not following.strip()
         edits.append(
-            (diagram.start, diagram.end, image + (ending.group() if ending else ""))
+            (
+                diagram.start,
+                diagram.end,
+                (newline if diagram.start and not before else "")
+                + image
+                + newline
+                + (newline if not after else ""),
+            )
         )
     return _apply(text, edits)
 
@@ -533,7 +567,8 @@ def prepare_markdown(
     document under the UI base, for a target without the document's anchors.
     A Kroki URL, for a target that shows Mermaid as code, replaces each Mermaid
     block with an image from that service, linked to the document under the UI
-    base. A block that cannot be replaced fails under strict and stays otherwise.
+    base: a centered HTML paragraph, or a Markdown image with strip HTML. A
+    block that cannot be replaced fails under strict and stays otherwise.
     """
     source_path = _source_path(source_path)
     raw_base, ui_base = url_base(raw_base), url_base(ui_base)
@@ -546,6 +581,7 @@ def prepare_markdown(
             kroki_url=url_base(kroki_url),
             ui_base=ui_base,
             source_path=source_path,
+            centered=not strip_html,
         )
         if strict:
             problems.extend(refused)

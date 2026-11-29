@@ -55,8 +55,8 @@ interfaces:
 - In-page links such as `[Usage](#usage)` point at the same anchor in the
   document on the forge, because the description has none; see
   [absolute anchors](./markdown.md#optional-absolute-anchors).
-- Mermaid code blocks become images drawn by `https://kroki.io`, each linked
-  to the document on the forge; see
+- Mermaid code blocks become Markdown images drawn by `https://kroki.io`, each
+  linked to the document on the forge; see
   [Mermaid images](./markdown.md#optional-mermaid-images). `--kroki-url` names
   another Kroki service, `--no-mermaid-images` keeps the blocks as code.
 
