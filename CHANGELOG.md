@@ -14,6 +14,11 @@ and the project adheres to
 
 ## [Unreleased]
 
+- Nothing worth mentioning right now.
+
+
+## [7.3.1] - 2026-11-29
+
 ### Changed
 
 - The image that replaces a Mermaid code block is centered, as GitHub draws
@@ -397,7 +402,8 @@ and the project adheres to
 - All functionality and files.
 
 
-[unreleased]: https://github.com/foundata/releasing/compare/v7.3.0...HEAD
+[unreleased]: https://github.com/foundata/releasing/compare/v7.3.1...HEAD
+[7.3.1]: https://github.com/foundata/releasing/releases/tag/v7.3.1
 [7.3.0]: https://github.com/foundata/releasing/releases/tag/v7.3.0
 [7.2.0]: https://github.com/foundata/releasing/releases/tag/v7.2.0
 [7.1.0]: https://github.com/foundata/releasing/releases/tag/v7.1.0
