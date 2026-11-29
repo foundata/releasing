@@ -110,6 +110,7 @@ def prepare_readmes(
                 source_path=readme.source_path,
                 simplify_badges=readme.simplify_badges,
                 collapse_header=readme.collapse_header,
+                kroki_url=readme.kroki_url if readme.mermaid_images else None,
                 strict=True,
             )
         except ValueError as exc:

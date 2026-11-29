@@ -115,7 +115,8 @@ and explicit-version artifact operations also work independently; see
   the right version, a description without relative links and no litter; their
   digests are recorded and later compared. See [Artifacts](./docs/artifacts.md).
 - `release markdown prepare`: rewrite repository-relative link and image
-  destinations to absolute URLs without reformatting the document. See
+  destinations to absolute URLs without reformatting the document, and
+  optionally replace Mermaid diagrams with images. See
   [Preparing Markdown for package indexes](./docs/markdown.md).
 - `release markdown requirements check`, `assign`, `list` and `unlabeled`:
   validate stable requirement identifiers, assign new ones, export an inventory

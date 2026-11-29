@@ -150,7 +150,9 @@ Galaxy renders the collection's `README.md`, where a repository-relative link
 resolves against galaxy.ansible.com and breaks. `release build` prepares the
 document inside the export, so the shipped README carries absolute URLs at the
 version's tag while the committed one keeps the relative links that work on
-the forge. Nothing has to be restored afterwards.
+the forge. Nothing has to be restored afterwards. Galaxy shows a Mermaid
+diagram as code, so its block becomes an image there; see
+[Optional Mermaid images](./markdown.md#optional-mermaid-images).
 
 A collection whose roles carry their own READMEs can prepare those too; see
 `readmes` in [The release declaration](./config.md).

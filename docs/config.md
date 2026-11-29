@@ -69,13 +69,15 @@ default. Paths must be relative, inside the project and without `..`.
 
 An array of tables, one per document that ships in an artifact:
 
-|        Key        |      Default      | Meaning |
-| :---------------- | :---------------- | :------ |
-| `source-path`     | `README.md`       | The document's path relative to the project root. |
-| `ref`             | `refs/tags/{tag}` | Git ref used in the rewritten URLs; may use `{version}` and `{tag}`. |
-| `simplify-badges` | `false`           | Replace linked Markdown images with text links. |
-| `collapse-header` | `false`           | Collapse the `project-readme-header` block into one line. |
-| `copies`          | none              | Paths the prepared document is copied to inside the export. |
+|        Key        |      Default       | Meaning |
+| :---------------- | :----------------- | :------ |
+| `source-path`     | `README.md`        | The document's path relative to the project root. |
+| `ref`             | `refs/tags/{tag}`  | Git ref used in the rewritten URLs; may use `{version}` and `{tag}`. |
+| `simplify-badges` | `false`            | Replace linked Markdown images with text links. |
+| `collapse-header` | `false`            | Collapse the `project-readme-header` block into one line. |
+| `mermaid-images`  | `true`             | Replace Mermaid code blocks with images, for PyPI and Ansible Galaxy alike; see [Optional Mermaid images](./markdown.md#optional-mermaid-images). `false` keeps them as code. |
+| `kroki-url`       | `https://kroki.io` | The Kroki service that draws those images, for example a self-hosted one. |
+| `copies`          | none               | Paths the prepared document is copied to inside the export. |
 
 The tag ref is the default because the index page of version X should link to
 the files of version X. The tag is pushed with the release, or the artifacts are

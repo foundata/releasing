@@ -46,6 +46,21 @@ class HtmlTag:
     closing: bool = False
 
 
+@dataclass(frozen=True)
+class Diagram:
+    """A fenced Mermaid block: its lines in the original input and its source.
+
+    The span covers whole lines, the fences included. The source has LF line
+    endings whatever the input uses. A nested block sits in a list or a block
+    quote, so its lines carry the container's prefix.
+    """
+
+    start: int
+    end: int
+    source: str
+    nested: bool = False
+
+
 @dataclass
 class Document:
     """Source coordinates used for destination edits and optional simplification."""
@@ -55,6 +70,7 @@ class Document:
     image_links: list[tuple[int, int, str]] = field(default_factory=list)
     unsupported: list[tuple[int, str]] = field(default_factory=list)
     code_blocks: list[tuple[int, int]] = field(default_factory=list)
+    diagrams: list[Diagram] = field(default_factory=list)
     html_blocks: list[tuple[int, int]] = field(default_factory=list)
     inline_html: list[tuple[int, int]] = field(default_factory=list)
     # Inline HTML that a soft line break follows within its paragraph, by start.
@@ -304,18 +320,19 @@ def analyze(text: str) -> Document:
     }
     for token in tokens:
         if token.type in {"fence", "code_block", "html_block"} and token.map:
+            span = (
+                original_positions[starts[token.map[0]]],
+                original_positions[starts[token.map[1]]]
+                if token.map[1] < len(starts)
+                else len(text),
+            )
             (
                 document.html_blocks
                 if token.type == "html_block"
                 else document.code_blocks
-            ).append(
-                (
-                    original_positions[starts[token.map[0]]],
-                    original_positions[starts[token.map[1]]]
-                    if token.map[1] < len(starts)
-                    else len(text),
-                )
-            )
+            ).append(span)
+            if token.type == "fence" and token.info.split()[:1] == ["mermaid"]:
+                document.diagrams.append(Diagram(*span, token.content, token.level > 0))
         if token.type == "definition":
             left, right = cast(tuple[int, int], token.meta[_SPAN])
             document.destinations.append(

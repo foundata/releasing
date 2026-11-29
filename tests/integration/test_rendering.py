@@ -177,3 +177,17 @@ def test_mixed_content_renders_expected_links_and_images(simplify_badges: bool) 
         image for image in page.images if image["src"] == RAW + "/assets/shot.avif"
     )
     assert screenshot["height"] == "128"
+
+
+def test_kroki_image_renders_as_a_linked_image_instead_of_mermaid_code() -> None:
+    source = '## Design<a id="design"></a>\n\n```mermaid\ngraph LR\n  a-->b\n```\n'
+    assert "graph LR" in (render(prepare(source)) or "")
+
+    text = render(prepare(source, kroki_url="https://kroki.example"))
+    assert text is not None
+    page = Rendered(text)
+    assert "graph LR" not in text
+    assert page.links[-1:] == [UI + "/README.md#design"]
+    assert [image["alt"] for image in page.images] == ["Diagram"]
+    assert str(page.images[0]["src"]).startswith("https://kroki.example/mermaid/png/")
+    assert re.search(r'<a href="[^"]+"[^>]*><img ', text)

@@ -3,7 +3,7 @@
 
 import pytest
 
-from releasing.markdown import Destination, Document, HtmlTag, analyze
+from releasing.markdown import Destination, Diagram, Document, HtmlTag, analyze
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
@@ -143,3 +143,44 @@ def test_analysis_records_inline_html_before_a_soft_line_break() -> None:
         source.index("<br>"),
         source.index("</b>"),
     ]
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+def test_analysis_records_mermaid_blocks_with_their_lines_and_source(
+    newline: str,
+) -> None:
+    first = newline.join(["```mermaid", "flowchart TD", "    a --> b", "```", ""])
+    second = newline.join(["~~~~ mermaid title", "pie", "~~~~", ""])
+    nested = newline.join(["- item", "", "  ```mermaid", "  graph LR", "  ```", ""])
+    source = newline.join(["Text", "", first, second, "```sh", "ls", "```", "", nested])
+    document = analyze(source)
+    at_first, at_second = source.index(first), source.index(second)
+    at_nested = source.index("  ```mermaid")
+    assert document.diagrams == [
+        Diagram(at_first, at_first + len(first), "flowchart TD\n    a --> b\n"),
+        Diagram(at_second, at_second + len(second), "pie\n"),
+        Diagram(at_nested, len(source), "graph LR\n", True),
+    ]
+    assert len(document.code_blocks) == 4
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "```Mermaid\na\n```\n",
+        "```mermaidx\na\n```\n",
+        "```text mermaid\na\n```\n",
+        "```\nmermaid\n```\n",
+        "    mermaid\n",
+        "`mermaid`\n",
+    ],
+)
+def test_analysis_takes_only_a_fence_declared_as_mermaid_for_a_diagram(
+    block: str,
+) -> None:
+    assert analyze(block).diagrams == []
+
+
+def test_analysis_records_an_unclosed_mermaid_block_up_to_the_end() -> None:
+    source = "```mermaid\ngraph LR"
+    assert analyze(source).diagrams == [Diagram(0, len(source), "graph LR")]

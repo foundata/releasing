@@ -24,6 +24,7 @@ uses.
 - [Optional HTML simplification](#optional-html-simplification)
 - [Optional HTML stripping](#optional-html-stripping)
 - [Optional absolute anchors](#optional-absolute-anchors)
+- [Optional Mermaid images](#optional-mermaid-images)
 - [Compatibility and tests](#compatibility-and-tests)
 
 ## Running the command<a id="running-the-command"></a>
@@ -161,8 +162,10 @@ HTML attributes are parsed as HTML. Quoting, spacing, tag spelling and unrelated
 attributes are preserved. Attributes such as `data-src` are not treated as
 `src`. HTML comments, fenced and indented code blocks, inline code spans,
 external URLs and autolinks remain unchanged. Comments stay unless
-[HTML stripping](#optional-html-stripping) is requested, and local `#anchors`
-stay unless [absolute anchors](#optional-absolute-anchors) are. Line endings and
+[HTML stripping](#optional-html-stripping) is requested, local `#anchors`
+stay unless [absolute anchors](#optional-absolute-anchors) are, and Mermaid
+code blocks stay unless [Mermaid images](#optional-mermaid-images) are. Line
+endings and
 the presence or absence of a final newline are preserved during destination
 rewriting.
 
@@ -320,6 +323,69 @@ Markdown links, reference definitions and HTML `href` attributes are rewritten;
 images are not. Every link keeps working, at the cost of leaving the target page
 for the forge. A target that generates matching heading IDs needs neither this
 switch nor the anchors.
+
+## Optional Mermaid images<a id="optional-mermaid-images"></a>
+
+GitHub draws a code block declared as `mermaid`. PyPI, Ansible Galaxy and Quay
+show its source as code, and GitHub offers no URL that returns a README's
+diagram as an image.
+`--kroki-url` names a [Kroki](https://kroki.io/) service that draws the diagram
+instead:
+
+```sh
+release markdown prepare \
+  -o foundata -r example --ref refs/tags/v1.0.0 \
+  --kroki-url https://kroki.io --strict \
+  --output /tmp/example.md ./README.md
+```
+
+Each Mermaid block becomes one line, an image that links to the document on
+the forge:
+
+```markdown
+[![Diagram](https://kroki.io/mermaid/png/eNpLL0os...)](https://github.com/foundata/example/blob/refs/tags/v1.0.0/README.md#design)
+```
+
+The image URL carries the diagram's source, compressed, so nothing is uploaded
+or fetched while preparing. The link goes to the last `<a id="…"></a>` anchor
+before the block, under the link base, the ref and `--source-path`, or to the
+document itself where no anchor precedes the block. The Mermaid source is not
+kept in the output.
+
+The commands that prepare a document for one of those targets do this without
+any configuration, with the public service `https://kroki.io`:
+
+|           Target            |            Command             |                     Another service                     | Keep the code |
+| :-------------------------- | :----------------------------- | :------------------------------------------------------ | :------------ |
+| PyPI, Ansible Galaxy        | `release build`                | `kroki-url` in a [`readmes`](./config.md#readmes) entry | `mermaid-images = false` there |
+| Quay repository description | `release quay description-set` | `--kroki-url`                                           | `--no-mermaid-images` |
+
+The command described here names no target and replaces nothing unless
+`--kroki-url` is given.
+
+A block is recognized by the first word after the opening fence, `mermaid` in
+lowercase. Two kinds of block cannot be replaced: one inside a list or a block
+quote, and one whose image URL would exceed 4096 characters, the longest
+request a Kroki service accepts by default. With `--strict`, and so in
+`release build`, either fails with the block's line; without it the block stays
+as code.
+
+What the replacement brings with it:
+
+- Every view of the index page fetches the images from the named service, and
+  the diagram's source is part of that request. A published description cannot
+  be changed, so the images of a released version depend on the service for as
+  long as that version is listed. The link to the forge keeps working without
+  it. The base URL may name a self-hosted Kroki.
+- The image is a PNG. Mermaid's SVG output leaves label text to the reader's
+  fonts and clips labels where those are wider than the service's, so the
+  diagram is drawn completely on the service instead, at a fixed resolution.
+- The service draws with its own Mermaid version, which can lag behind
+  GitHub's. Open the prepared document's image URLs once before a release that
+  uses new diagram syntax.
+- The compressed part of the URL depends on the zlib library of the Python that
+  runs the build, so two machines can produce different URLs for the same
+  diagram. Both draw the same image.
 
 ## Compatibility and tests<a id="compatibility-and-tests"></a>
 

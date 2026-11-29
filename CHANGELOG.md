@@ -14,7 +14,24 @@ and the project adheres to
 
 ## [Unreleased]
 
-- Nothing worth mentioning right now.
+### Added
+
+- `release markdown prepare` takes `--kroki-url`: each Mermaid code block
+  becomes an image drawn by that [Kroki](https://kroki.io/) service, linked to
+  the document on the forge. Without the option, code blocks stay unchanged.
+
+### Changed
+
+- `release build` replaces the Mermaid code blocks of a prepared README with
+  images from `https://kroki.io`, because PyPI and Ansible Galaxy show Mermaid
+  as code. No declaration is needed. A `readmes` entry may name another
+  service with `kroki-url` or keep the blocks as code with
+  `mermaid-images = false`.
+- `release quay description-set` replaces them the same way; `--kroki-url`
+  names another service and `--no-mermaid-images` keeps the blocks as code.
+- A README with a Mermaid block inside a list or a block quote, or one too
+  long for an image URL, now fails both commands until the block is moved,
+  shortened or the replacement is switched off.
 
 
 ## [7.2.0] - 2026-11-26

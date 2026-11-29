@@ -225,3 +225,86 @@ def test_a_directory_is_not_a_document(
     assert status == 1
     assert "docs is not a file in refs/heads/main" in capsys.readouterr().err
     assert fake.requests == []
+
+
+@pytest.fixture
+def diagram(repository: Path) -> list[str]:
+    """Tag a README with a Mermaid block; return the arguments that name it."""
+    write_lf(
+        repository / "README.md",
+        README + "\n```mermaid\ngraph LR\n  a --> b\n```\n",
+    )
+    git(repository, "commit", "-q", "-am", "readme: draw the flow")
+    git(repository, "tag", "-a", "v1.1.0", "-m", "version 1.1.0")
+    return ["-o", "foundata", "-r", "oci-example", "--ref", "refs/tags/v1.1.0"]
+
+
+@pytest.mark.parametrize(
+    "arguments, service",
+    [
+        ([], "https://kroki.io"),
+        (["--kroki-url", "https://kroki.example/"], "https://kroki.example"),
+    ],
+)
+def test_mermaid_blocks_reach_quay_as_images(
+    repository: Path,
+    diagram: list[str],
+    fake: FakeQuay,
+    token_file: Path,
+    arguments: list[str],
+    service: str,
+) -> None:
+    status = run(
+        repository,
+        *diagram,
+        *arguments,
+        "--token-file",
+        str(token_file),
+        "quay.io/foundata/example",
+    )
+    assert status == 0
+    description = json.loads(fake.requests[1].data)["description"]
+    assert "mermaid\n" not in description
+    # The heading anchor is stripped for Quay; the link still names it.
+    assert '<a id="usage">' not in description
+    assert f"\n[![Diagram]({service}/mermaid/png/" in description
+    assert description.endswith(
+        ")](https://github.com/foundata/oci-example/blob/refs/tags/v1.1.0/"
+        "README.md#usage)\n"
+    )
+
+
+def test_mermaid_blocks_stay_code_on_request(
+    repository: Path, diagram: list[str], fake: FakeQuay, token_file: Path
+) -> None:
+    status = run(
+        repository,
+        *diagram,
+        "--no-mermaid-images",
+        "--token-file",
+        str(token_file),
+        "quay.io/foundata/example",
+    )
+    assert status == 0
+    description = json.loads(fake.requests[1].data)["description"]
+    assert description.endswith("\n```mermaid\ngraph LR\n  a --> b\n```\n")
+    assert "![Diagram]" not in description
+
+
+def test_a_malformed_kroki_url_is_refused_before_any_request(
+    repository: Path,
+    diagram: list[str],
+    fake: FakeQuay,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    status = run(
+        repository,
+        *diagram,
+        "--kroki-url",
+        "kroki.example",
+        "--dry-run",
+        "quay.io/foundata/example",
+    )
+    assert status == 1
+    assert fake.methods() == []
+    assert "URL bases must be absolute" in capsys.readouterr().err

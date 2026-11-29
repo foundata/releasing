@@ -536,6 +536,36 @@ def test_cli_simplification_flags(
     assert b"https://github.com/foundata/example/blob/main/page.md" in result.stdout
 
 
+def test_cli_kroki_url_replaces_mermaid_blocks(tmp_path: Path) -> None:
+    path = source(tmp_path, b'# T<a id="t"></a>\n\n```mermaid\ngraph LR\n```\n')
+    unchanged = invoke(tmp_path, *BASE, "--stdout", str(path))
+    assert unchanged.stdout == path.read_bytes()
+
+    result = invoke(
+        tmp_path, *BASE, "--kroki-url", "https://kroki.example", "--stdout", str(path)
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith(
+        b'# T<a id="t"></a>\n\n[![Diagram](https://kroki.example/mermaid/png/'
+    )
+    assert result.stdout.endswith(
+        b")](https://github.com/foundata/example/blob/main/README.md#t)\n"
+    )
+
+
+def test_cli_kroki_url_refuses_a_nested_mermaid_block_under_strict(
+    tmp_path: Path,
+) -> None:
+    path = source(tmp_path, b"> ```mermaid\n> graph LR\n> ```\n")
+    before = snapshot(path)
+    result = invoke(
+        tmp_path, *BASE, "--kroki-url", "https://kroki.example", "--strict", str(path)
+    )
+    assert result.returncode == 1
+    assert b"README.md:1:1: Mermaid block inside a list" in result.stderr
+    assert snapshot(path) == before
+
+
 def test_cli_strip_html_removes_comments_anchors_and_breaks(tmp_path: Path) -> None:
     path = source(
         tmp_path,

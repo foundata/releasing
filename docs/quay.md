@@ -43,7 +43,8 @@ as written. The older one, which quay.io still serves unless a visitor
 switches, drops raw HTML instead. Neither gives headings IDs, so in-page links
 lead nowhere in both. The document is prepared the way
 `release markdown prepare --collapse-header --strip-html --absolute-anchors
---strict` prepares it, and reads the same in both interfaces:
+--kroki-url https://kroki.io --strict` prepares it, and reads the same in both
+interfaces:
 
 - Repository-relative links and images become absolute URLs at the ref.
 - The `project-readme-header` block becomes one line.
@@ -54,6 +55,10 @@ lead nowhere in both. The document is prepared the way
 - In-page links such as `[Usage](#usage)` point at the same anchor in the
   document on the forge, because the description has none; see
   [absolute anchors](./markdown.md#optional-absolute-anchors).
+- Mermaid code blocks become images drawn by `https://kroki.io`, each linked
+  to the document on the forge; see
+  [Mermaid images](./markdown.md#optional-mermaid-images). `--kroki-url` names
+  another Kroki service, `--no-mermaid-images` keeps the blocks as code.
 
 The same form can be inspected without any request by running
 `release markdown prepare` with those switches.

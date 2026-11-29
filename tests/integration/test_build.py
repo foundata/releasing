@@ -249,6 +249,49 @@ def test_build_prepares_the_readme_inside_the_export_only(repository: Path) -> N
         assert not any(name.endswith("notes.txt") for name in archive.getnames())
 
 
+@pytest.mark.parametrize(
+    "declaration, service",
+    [
+        ("", "https://kroki.io"),
+        ('kroki-url = "https://kroki.example"\n', "https://kroki.example"),
+        ("mermaid-images = false\n", None),
+    ],
+    ids=["default", "another-service", "switched-off"],
+)
+def test_build_replaces_mermaid_blocks_unless_the_declaration_switches_it_off(
+    repository: Path, declaration: str, service: str | None
+) -> None:
+    write_lf(repository / "README.md", README + "\n```mermaid\ngraph LR\n```\n")
+    if declaration:
+        write_lf(
+            repository / "pyproject.toml",
+            PYPROJECT + f"\n[[tool.releasing.readmes]]\n{declaration}",
+        )
+    git(repository, "add", ".")
+    git(repository, "commit", "-qm", "readme: draw the flow")
+    out = repository.parent / "dist"
+
+    result = release(repository, "build", "--out", str(out), "--expect", "1.0.0")
+
+    assert result.returncode == 0, result.stderr
+    with zipfile.ZipFile(out / "sample-1.0.0-py3-none-any.whl") as archive:
+        metadata = next(
+            name for name in archive.namelist() if name.endswith("METADATA")
+        )
+        description = archive.read(metadata).decode()
+    if service is None:
+        assert "```mermaid\ngraph LR\n```" in description
+        assert "![Diagram]" not in description
+    else:
+        assert "```mermaid" not in description
+        assert f"[![Diagram]({service}/mermaid/png/" in description
+        assert (
+            ")](https://github.com/foundata/sample/blob/refs/tags/v1.0.0/README.md)"
+            in description
+        )
+    assert "```mermaid" in (repository / "README.md").read_text(encoding="utf-8")
+
+
 @POSIX_ONLY
 @pytest.mark.parametrize("destination", ["source", "copy", "copy-parent"])
 @pytest.mark.parametrize("dry_run", [False, True])

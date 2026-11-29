@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from releasing import attribution
+from releasing import attribution, markdown
 
 PYPROJECT = "pyproject.toml"
 STANDALONES = ("releasing.toml", ".releasing.toml")
@@ -51,7 +51,15 @@ _KEYS = frozenset(
     }
 )
 _README_KEYS = frozenset(
-    {"source-path", "ref", "simplify-badges", "collapse-header", "copies"}
+    {
+        "source-path",
+        "ref",
+        "simplify-badges",
+        "collapse-header",
+        "mermaid-images",
+        "kroki-url",
+        "copies",
+    }
 )
 _PIN_KEYS = frozenset({"file", "name"})
 
@@ -68,6 +76,8 @@ class ReadmeConfig:
     ref: str = "refs/tags/{tag}"
     simplify_badges: bool = False
     collapse_header: bool = False
+    mermaid_images: bool = True
+    kroki_url: str = markdown.KROKI_URL
     copies: tuple[str, ...] = ()
 
 
@@ -390,6 +400,14 @@ def _readme(item: object, where: str) -> ReadmeConfig:
     ref = _text(item, "ref", "refs/tags/{tag}", f"{where}.")
     if _formats_badly(ref, version="1", tag="v1"):
         raise ConfigError(f"{where}.ref may only use {{version}} and {{tag}}: {ref!r}")
+    kroki_url = _text(item, "kroki-url", markdown.KROKI_URL, f"{where}.")
+    try:
+        kroki_url = markdown.url_base(kroki_url)
+    except ValueError as exc:
+        raise ConfigError(f"{where}.kroki-url: {exc}: {kroki_url!r}") from exc
+    mermaid_images = item.get("mermaid-images", True)
+    if not isinstance(mermaid_images, bool):
+        raise ConfigError(f"{where}.mermaid-images must be true or false")
     return ReadmeConfig(
         source_path=_relative_path(
             item.get("source-path", "README.md"), f"{where}.source-path"
@@ -397,6 +415,8 @@ def _readme(item: object, where: str) -> ReadmeConfig:
         ref=ref,
         simplify_badges=_bool(item, "simplify-badges", f"{where}."),
         collapse_header=_bool(item, "collapse-header", f"{where}."),
+        mermaid_images=mermaid_images,
+        kroki_url=kroki_url,
         copies=_relative_paths(item, "copies", [], f"{where}."),
     )
 

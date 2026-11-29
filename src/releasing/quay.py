@@ -6,7 +6,8 @@ Quay renders the description as Markdown in two web interfaces: the newer one
 shows raw HTML as literal text, the older one drops it, and neither gives
 headings IDs. The document is therefore prepared with the project header
 collapsed, the HTML stripped and in-page links pointed at the same anchor in
-the document on the forge, so it reads the same in both. It is read from a Git
+the document on the forge, so it reads the same in both. Mermaid blocks become
+images from a Kroki service, as for the package indexes. It is read from a Git
 revision, never from the working tree, and its relative links are checked
 against an export of that revision, so the description and its links name the
 same source.
@@ -164,13 +165,20 @@ def read_token(path: Path) -> str:
 
 
 def prepare(
-    root: Path, *, ref: str, source_path: str, raw_base: str, ui_base: str
+    root: Path,
+    *,
+    ref: str,
+    source_path: str,
+    raw_base: str,
+    ui_base: str,
+    kroki_url: str | None = markdown.KROKI_URL,
 ) -> Description:
     """Prepare the document at ``ref`` the way Quay renders it.
 
     The revision is exported, relative destinations are checked against the
     export, and the document is prepared with the header collapsed, HTML
-    stripped and absolute anchors, strictly.
+    stripped and absolute anchors, strictly. Mermaid blocks become images from
+    the Kroki service, or stay as code where none is named.
     """
     try:
         revision = processes.git(
@@ -201,6 +209,7 @@ def prepare(
                 collapse_header=True,
                 strip_html=True,
                 absolute_anchors=True,
+                kroki_url=kroki_url,
                 strict=True,
             )
         except ValueError as exc:

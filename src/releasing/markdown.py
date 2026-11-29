@@ -2,14 +2,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Prepare repository Markdown for package indexes without reformatting it."""
 
+import base64
 import html
 import posixpath
 import re
 import stat
+import zlib
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, unquote, urlsplit
 
 from releasing._markdown_syntax import Destination as Destination
+from releasing._markdown_syntax import Diagram as Diagram
 from releasing._markdown_syntax import Document as Document
 from releasing._markdown_syntax import HtmlTag as HtmlTag
 from releasing._markdown_syntax import analyze as analyze
@@ -17,6 +20,10 @@ from releasing._markdown_syntax import normalize_source as _normalize
 from releasing._markdown_syntax import source_lines as _lines
 
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+# The public Kroki service, where a caller names no other.
+KROKI_URL = "https://kroki.io"
+# Kroki refuses a longer GET request unless its operator raised the limit.
+_KROKI_URL_LIMIT = 4096
 
 
 def is_local(value: str) -> bool:
@@ -417,6 +424,73 @@ def _strip_html(original: str) -> str:
     return output
 
 
+def _kroki_image(source: str, base: str) -> str:
+    """The URL at which a Kroki service draws Mermaid source as a PNG image.
+
+    Mermaid's SVG leaves the label text to the reader's fonts, which clips a
+    label wherever they are wider than the ones the service measured with.
+    """
+    payload = base64.urlsafe_b64encode(zlib.compress(source.encode("utf-8"), 9))
+    return f"{base}/mermaid/png/{payload.decode('ascii')}"
+
+
+def _diagram_images(
+    document: Document, *, kroki_url: str, ui_base: str, source_path: str
+) -> tuple[list[str | None], list[tuple[int, str]]]:
+    """Decide what replaces each Mermaid block, in document order.
+
+    A block becomes an image from the Kroki service that links to the document
+    under the UI base, at the last explicit anchor before the block. A block
+    that cannot be replaced gets ``None`` and a problem at its position.
+    """
+    anchors = [
+        (tag.start, identifier)
+        for tag in document.tags
+        if tag.name == "a"
+        and not tag.closing
+        and (identifier := tag.attributes.get("id"))
+    ]
+    images: list[str | None] = []
+    problems: list[tuple[int, str]] = []
+    for diagram in document.diagrams:
+        image = _kroki_image(diagram.source, kroki_url)
+        reason = None
+        if diagram.nested:
+            reason = "Mermaid block inside a list or block quote cannot be replaced"
+        elif len(image) > _KROKI_URL_LIMIT:
+            reason = (
+                f"Mermaid block needs an image URL of {len(image)} characters; "
+                f"Kroki accepts {_KROKI_URL_LIMIT}"
+            )
+        if reason:
+            images.append(None)
+            problems.append((diagram.start, reason))
+            continue
+        preceding = [name for start, name in anchors if start < diagram.start]
+        target = _absolute(
+            f"#{preceding[-1]}" if preceding else "", ui_base, source_path
+        )
+        images.append(f"[![Diagram]({image})]({target})")
+    return images, problems
+
+
+def _replace_diagrams(text: str, images: list[str | None]) -> str:
+    """Put each decided image in place of its Mermaid block, keeping line ends."""
+    diagrams = analyze(text).diagrams
+    if len(diagrams) != len(images):
+        raise ValueError("Mermaid blocks changed during transformation")
+    edits = []
+    for diagram, image in zip(diagrams, images, strict=True):
+        if image is None:
+            continue
+        block = text[diagram.start : diagram.end]
+        ending = re.search(r"(?:\r\n?|\n)\Z", block)
+        edits.append(
+            (diagram.start, diagram.end, image + (ending.group() if ending else ""))
+        )
+    return _apply(text, edits)
+
+
 def url_base(value: str) -> str:
     """Validate an absolute HTTP(S) URL base and strip its trailing slashes."""
     parsed = urlsplit(value)
@@ -444,6 +518,7 @@ def prepare_markdown(
     collapse_header: bool = False,
     strip_html: bool = False,
     absolute_anchors: bool = False,
+    kroki_url: str | None = None,
     strict: bool = False,
 ) -> str:
     """Rewrite active destinations without filesystem, Git or network access.
@@ -456,11 +531,24 @@ def prepare_markdown(
     header collapse and refuses any other raw HTML, with or without strict.
     Absolute anchors points in-page `#anchor` links at the same anchor in the
     document under the UI base, for a target without the document's anchors.
+    A Kroki URL, for a target that shows Mermaid as code, replaces each Mermaid
+    block with an image from that service, linked to the document under the UI
+    base. A block that cannot be replaced fails under strict and stays otherwise.
     """
     source_path = _source_path(source_path)
     raw_base, ui_base = url_base(raw_base), url_base(ui_base)
     document = analyze(text)
     problems = list(document.unsupported) if strict else []
+    images: list[str | None] = []
+    if kroki_url is not None:
+        images, refused = _diagram_images(
+            document,
+            kroki_url=url_base(kroki_url),
+            ui_base=ui_base,
+            source_path=source_path,
+        )
+        if strict:
+            problems.extend(refused)
     if strip_html:
         problems.extend(_html_problems(document, header=simplify or collapse_header))
     edits = []
@@ -493,6 +581,9 @@ def prepare_markdown(
         output = _collapse_header(output)
     if strip_html:
         output = _strip_html(output)
+    if images:
+        # Last, so that badge simplification keeps the linked image an image.
+        output = _replace_diagrams(output, images)
     if strict and any(
         _local(destination.value) for destination in analyze(output).destinations
     ):

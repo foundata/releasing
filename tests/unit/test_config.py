@@ -70,6 +70,10 @@ def test_minimal_declaration_applies_every_default(tmp_path: Path) -> None:
     assert config.tag("1.2.3") == "v1.2.3"
     assert config.tag_message_for("1.2.3") == "version 1.2.3"
     assert config.readmes == (ReadmeConfig(),)
+    assert (config.readmes[0].mermaid_images, config.readmes[0].kroki_url) == (
+        True,
+        "https://kroki.io",
+    )
     assert config.dependency_pins == ()
 
 
@@ -107,6 +111,8 @@ source-path = "README.md"
 ref = "refs/heads/main"
 simplify-badges = true
 collapse-header = true
+mermaid-images = false
+kroki-url = "https://kroki.example/"
 copies = ["packages/gui/README.md"]
 """,
     )
@@ -126,6 +132,8 @@ copies = ["packages/gui/README.md"]
             ref="refs/heads/main",
             simplify_badges=True,
             collapse_header=True,
+            mermaid_images=False,
+            kroki_url="https://kroki.example",
             copies=("packages/gui/README.md",),
         ),
     )
@@ -209,6 +217,18 @@ def test_the_former_hugo_ecosystem_is_named_a_source_repository(
         (
             'repository = "foundata/example"\nreadmes = [{ ref = "{branch}" }]\n',
             "{tag}",
+        ),
+        (
+            'repository = "foundata/example"\nreadmes = [{ kroki-url = "kroki.io" }]\n',
+            "kroki-url: URL bases must be absolute",
+        ),
+        (
+            'repository = "foundata/example"\nreadmes = [{ kroki-url = true }]\n',
+            "kroki-url must be a non-empty string",
+        ),
+        (
+            'repository = "foundata/example"\nreadmes = [{ mermaid-images = "no" }]\n',
+            "mermaid-images must be true or false",
         ),
         (
             'repository = "foundata/example"\ndependency-pins = [{ file = "pyproject.toml" }]\n',

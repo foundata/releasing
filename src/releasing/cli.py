@@ -179,6 +179,11 @@ def _add_markdown_prepare(parser: argparse.ArgumentParser) -> None:
         help="point in-page #anchor links at the document under the link base",
     )
     parser.add_argument(
+        "--kroki-url",
+        metavar="URL",
+        help="replace Mermaid code blocks with images from this Kroki service",
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         help="fail on unresolved paths or unsupported resource attributes",
@@ -247,6 +252,7 @@ def _prepare_document(
             collapse_header=args.collapse_header,
             strip_html=args.strip_html,
             absolute_anchors=args.absolute_anchors,
+            kroki_url=args.kroki_url,
             strict=args.strict,
         )
     except ValueError as exc:
@@ -416,7 +422,12 @@ def _run_config_check(args: argparse.Namespace) -> int:
     )
     print(f"allowed attribution: {', '.join(loaded.allowed_attribution) or 'none'}")
     for readme in loaded.readmes:
-        print(f"readme: {readme.source_path} -> {readme.ref}")
+        diagrams = (
+            f", Mermaid images from {readme.kroki_url}"
+            if readme.mermaid_images
+            else ", Mermaid as code"
+        )
+        print(f"readme: {readme.source_path} -> {readme.ref}{diagrams}")
     return 0
 
 
@@ -1052,6 +1063,7 @@ def _run_quay_description_set(args: argparse.Namespace) -> int:
             source_path=args.source_path,
             raw_base=raw_base,
             ui_base=ui_base,
+            kroki_url=None if args.no_mermaid_images else args.kroki_url,
         )
         quay.publish(
             description,
@@ -1094,6 +1106,19 @@ def _add_quay_description_set(parser: argparse.ArgumentParser) -> None:
         "--source-path",
         default="README.md",
         help="repository-relative document path (default: README.md)",
+    )
+    diagrams = parser.add_mutually_exclusive_group()
+    diagrams.add_argument(
+        "--kroki-url",
+        metavar="URL",
+        default=markdown.KROKI_URL,
+        help="Kroki service that draws Mermaid code blocks as images "
+        f"(default: {markdown.KROKI_URL})",
+    )
+    diagrams.add_argument(
+        "--no-mermaid-images",
+        action="store_true",
+        help="keep Mermaid code blocks as code",
     )
     parser.add_argument(
         "--token-file",

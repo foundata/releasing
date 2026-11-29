@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: foundata GmbH <https://foundata.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import base64
 import json
+import re
+import zlib
 from typing import TypedDict, cast
 
 import pytest
@@ -437,3 +440,129 @@ def test_absolute_anchors_with_stripped_html_keep_every_section_reachable() -> N
         f"## Table of contents\n\n- [Usage]({UI}/README.md#usage)\n\n"
         f"## Usage\n\nBack to the [contents]({UI}/README.md#toc).\n"
     )
+
+
+KROKI = "https://kroki.example"
+_DIAGRAM = re.compile(
+    r"\[!\[Diagram\]\(" + re.escape(KROKI) + r"/mermaid/png/([A-Za-z0-9_=-]+)\)\]"
+    r"\(([^)\s]+)\)"
+)
+
+
+def diagrams(text: str) -> list[tuple[str, str]]:
+    """Each diagram image in a prepared text: its Mermaid source and its link.
+
+    The payload is decoded, not compared, because its bytes depend on the zlib
+    implementation of the interpreter.
+    """
+    return [
+        (zlib.decompress(base64.urlsafe_b64decode(payload)).decode("utf-8"), link)
+        for payload, link in _DIAGRAM.findall(text)
+    ]
+
+
+def test_kroki_url_replaces_mermaid_blocks_with_linked_images() -> None:
+    source = (
+        "Intro.\n\n```mermaid\nflowchart TD\n    a -->|é| b\n```\n\n"
+        '## Design<a id="design"></a>\n\n### Detail<a id="the detail"></a>\n\n'
+        "~~~mermaid\npie\n~~~\n\nAfter.\n\n```sh\nmermaid\n```\n"
+    )
+    output = prepare(source, kroki_url=KROKI + "/")
+    assert diagrams(output) == [
+        ("flowchart TD\n    a -->|é| b\n", f"{UI}/README.md"),
+        ("pie\n", f"{UI}/README.md#the%20detail"),
+    ]
+    assert _DIAGRAM.sub("IMAGE", output) == (
+        'Intro.\n\nIMAGE\n\n## Design<a id="design"></a>\n\n'
+        '### Detail<a id="the detail"></a>\n\nIMAGE\n\nAfter.\n\n'
+        "```sh\nmermaid\n```\n"
+    )
+    assert prepare(output, kroki_url=KROKI) == output
+
+
+def test_mermaid_blocks_stay_without_a_kroki_url() -> None:
+    source = "```mermaid\ngraph LR\n```\n"
+    assert prepare(source) == source
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+@pytest.mark.parametrize("final", [True, False])
+def test_kroki_images_keep_line_endings_and_draw_the_same_source(
+    newline: str, final: bool
+) -> None:
+    source = newline.join(["A", "", "```mermaid", "graph LR", "  a-->b", "```"])
+    source += newline if final else ""
+    output = prepare(source, kroki_url=KROKI)
+    assert diagrams(output) == [("graph LR\n  a-->b\n", f"{UI}/README.md")]
+    assert _DIAGRAM.sub("IMAGE", output) == newline.join(["A", "", "IMAGE"]) + (
+        newline if final else ""
+    )
+
+
+def test_kroki_image_links_follow_the_source_path() -> None:
+    output = prepare(
+        '<a id="x"></a>\n\n```mermaid\npie\n```\n',
+        source_path="docs/guide.md",
+        kroki_url=KROKI,
+    )
+    assert diagrams(output) == [("pie\n", f"{UI}/docs/guide.md#x")]
+
+
+def test_kroki_images_survive_simplification_and_html_stripping() -> None:
+    source = (
+        '## Design<a id="design"></a>\n\n<!-- note -->\n\n'
+        "[![badge](./badge.svg)](./page.md)\n\n```mermaid\npie\n```\n"
+    )
+    output = prepare(source, simplify_badges=True, strip_html=True, kroki_url=KROKI)
+    assert diagrams(output) == [("pie\n", f"{UI}/README.md#design")]
+    assert _DIAGRAM.sub("IMAGE", output) == (
+        f"## Design\n\n[badge]({UI}/page.md)\n\nIMAGE\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "source, location, reason",
+    [
+        (
+            "- item\n\n  ```mermaid\n  pie\n  ```\n",
+            "3:1",
+            "Mermaid block inside a list or block quote cannot be replaced",
+        ),
+        (
+            "> ```mermaid\n> pie\n> ```\n",
+            "1:1",
+            "Mermaid block inside a list or block quote cannot be replaced",
+        ),
+    ],
+)
+def test_kroki_refuses_a_nested_mermaid_block(
+    source: str, location: str, reason: str
+) -> None:
+    with pytest.raises(ValueError, match=rf"^{location}: {reason}$"):
+        prepare(source, kroki_url=KROKI)
+    assert prepare(source, kroki_url=KROKI, strict=False) == source
+
+
+def test_kroki_refuses_a_mermaid_block_too_long_for_a_request() -> None:
+    # Hexadecimal digests barely compress, so the image URL outgrows the limit.
+    lines = "".join(
+        f"    n{number:x}{number * 2654435761:x}\n" for number in range(900)
+    )
+    source = f"Text\n\n```mermaid\ngraph LR\n{lines}```\n\n```mermaid\npie\n```\n"
+    with pytest.raises(
+        ValueError,
+        match=r"^3:1: Mermaid block needs an image URL of \d+ characters; "
+        r"Kroki accepts 4096$",
+    ):
+        prepare(source, kroki_url=KROKI)
+    output = prepare(source, kroki_url=KROKI, strict=False)
+    assert diagrams(output) == [("pie\n", f"{UI}/README.md")]
+    assert output.startswith(f"Text\n\n```mermaid\ngraph LR\n{lines}```\n\n[![Diagram]")
+
+
+@pytest.mark.parametrize(
+    "value", ["kroki.example", "ftp://kroki.example", "https://k.example/?a=b"]
+)
+def test_kroki_url_must_be_an_absolute_http_base(value: str) -> None:
+    with pytest.raises(ValueError, match="URL bases must be absolute"):
+        prepare("Text\n", kroki_url=value)

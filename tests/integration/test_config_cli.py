@@ -44,7 +44,7 @@ def test_config_check_reports_the_effective_declaration(tmp_path: Path) -> None:
         "tag: vX.Y.Z\n"
         "dependency pins: none\n"
         "allowed attribution: none\n"
-        "readme: README.md -> refs/tags/{tag}\n"
+        "readme: README.md -> refs/tags/{tag}, Mermaid images from https://kroki.io\n"
     )
 
 
@@ -57,7 +57,9 @@ def test_config_check_reports_the_keys_a_project_declares(tmp_path: Path) -> Non
         '[project]\nname = "example"\n\n[tool.releasing]\n'
         'repository = "foundata/example"\n'
         'allowed-attribution = ["assisted-by: ^[^<]*$"]\n'
-        'dependency-pins = [{ file = "pyproject.toml", name = "example" }]\n',
+        'dependency-pins = [{ file = "pyproject.toml", name = "example" }]\n'
+        'readmes = [{ kroki-url = "https://kroki.example" }, '
+        '{ source-path = "CHANGELOG.md", mermaid-images = false }]\n',
         encoding="utf-8",
     )
 
@@ -65,6 +67,11 @@ def test_config_check_reports_the_keys_a_project_declares(tmp_path: Path) -> Non
 
     assert result.returncode == 0, result.stderr
     assert "dependency pins: example in pyproject.toml\n" in captured(result.stdout)
+    assert (
+        "readme: README.md -> refs/tags/{tag}, "
+        "Mermaid images from https://kroki.example\n"
+        "readme: CHANGELOG.md -> refs/tags/{tag}, Mermaid as code\n"
+    ) in captured(result.stdout)
     assert "allowed attribution: assisted-by: ^[^<]*$\n" in captured(result.stdout)
 
 

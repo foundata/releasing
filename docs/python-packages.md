@@ -80,7 +80,9 @@ uv run release status "${version}" --manifest "../dist-${version}/artifacts.json
 The build runs after the commit and before the tag. Building from the commit
 means the artifacts cannot contain an uncommitted file, and the README
 preparation happens inside the export, so the committed README keeps the
-relative links that work on the forge.
+relative links that work on the forge. A README with Mermaid diagrams can have
+them replaced by images there; see
+[Optional Mermaid images](./markdown.md#optional-mermaid-images).
 
 Tagging after the build means a build that fails leaves no tag to delete.
 Passing the manifest to `tag create` closes the window between the two: a

@@ -85,6 +85,7 @@ def prepare(
     collapse_header: bool = False,
     strip_html: bool = False,
     absolute_anchors: bool = False,
+    kroki_url: str | None = None,
     strict: bool = True,
 ) -> str:
     return TRANSFORMER.prepare_markdown(
@@ -97,6 +98,7 @@ def prepare(
         collapse_header=collapse_header,
         strip_html=strip_html,
         absolute_anchors=absolute_anchors,
+        kroki_url=kroki_url,
         strict=strict,
     )
 
