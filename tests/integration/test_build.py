@@ -174,6 +174,48 @@ def test_export_ignores_a_line_ending_conversion_the_machine_asks_for(
     assert (destination / "run.cmd").read_bytes() == b"echo hello\r\n"
 
 
+@pytest.mark.parametrize("where", ["global", "default", "repository"])
+def test_export_ignores_attributes_the_machine_declares(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    # Attributes outside the commit belong to whoever runs the build. An
+    # export-ignore among them would drop files from the published artifact.
+    expected = tmp_path / "expected"
+    build.export(repository, "HEAD", expected)
+    attributes = tmp_path / "attributes"
+    write_lf(attributes, "README.md export-ignore\n*.py export-ignore\n")
+    home = tmp_path / "home"
+    (home / "git").mkdir(parents=True)
+    configuration = tmp_path / "gitconfig"
+    write_lf(configuration, "")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(configuration))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
+    if where == "global":
+        git(
+            repository,
+            "config",
+            "--file",
+            str(configuration),
+            "core.attributesFile",
+            str(attributes),
+        )
+    elif where == "default":
+        # Without core.attributesFile, Git reads this file instead.
+        shutil.copyfile(attributes, home / "git" / "attributes")
+    else:
+        git(repository, "config", "core.attributesFile", str(attributes))
+    destination = tmp_path / "exported"
+
+    build.export(repository, "HEAD", destination)
+
+    def members(root: Path) -> list[str]:
+        return sorted(path.relative_to(root).as_posix() for path in root.rglob("*"))
+
+    assert "README.md" in members(destination)
+    assert members(destination) == members(expected)
+
+
 def test_export_preserves_the_git_error_for_an_unknown_revision(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

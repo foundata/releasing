@@ -209,26 +209,28 @@ def git(
     stdout: Path | None = None,
     remote: bool = False,
     echo: bool = False,
+    environment: Mapping[str, str] | None = None,
 ) -> str:
     """Run a Git command in ``root`` with the caller's configuration untouched.
 
     ``remote`` marks a command that contacts the configured remote. Such a
     command runs under a shorter timeout and may not ask for credentials: an
     unreachable or unauthenticated remote has to fail rather than wait for an
-    answer nobody is there to give.
+    answer nobody is there to give. ``environment`` adds variables for this
+    command only, as for ``run``.
     """
-    environment = None
+    variables = dict(environment or {})
     if remote:
-        environment = {"GIT_TERMINAL_PROMPT": "0"}
+        variables["GIT_TERMINAL_PROMPT"] = "0"
         if "GIT_SSH_COMMAND" not in os.environ:
             # Leave a configured command alone; only supply a batch default.
-            environment["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
+            variables["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
     if timeout is None:
         timeout = REMOTE_TIMEOUT if remote else TIMEOUT
     return run(
         [str(executable("git")), "-C", str(root), *arguments],
         timeout=timeout,
-        environment=environment,
+        environment=variables or None,
         stdout=stdout,
         echo=echo,
     )

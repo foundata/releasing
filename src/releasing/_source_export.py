@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Export a committed source tree, owning only the temporary Git archive."""
 
+import os
 import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -35,17 +36,24 @@ def export(
         # Git for Windows sets to convert by default, and the difference
         # reaches the published artifact. Neither is the repository's
         # decision, so both are switched off here; an eol attribute the
-        # repository declares still wins and still applies.
+        # repository declares still wins and still applies. The same goes for
+        # attributes the machine declares, in the file core.attributesFile
+        # names or Git's default for it and in the system-wide file: an
+        # export-ignore there would drop files from the artifact.
+        # $GIT_DIR/info/attributes still applies; Git has no switch for it.
         processes.git(
             root,
             "-c",
             "core.autocrlf=false",
             "-c",
             "core.eol=lf",
+            "-c",
+            f"core.attributesFile={os.devnull}",
             "archive",
             "--format=tar",
             revision,
             stdout=tar,
+            environment={"GIT_ATTR_NOSYSTEM": "1"},
             echo=True,
         )
         try:

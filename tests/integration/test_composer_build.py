@@ -219,6 +219,27 @@ def test_the_archive_carries_nothing_from_the_machine_that_packed_it(
         assert stream.read().endswith(b"\0" * 1024)
 
 
+def test_attributes_the_machine_declares_change_no_member(
+    plugin: Path, tmp_path: Path
+) -> None:
+    attributes = tmp_path / "attributes"
+    write_lf(attributes, "README.md export-ignore\n/doc export-ignore\n")
+    configuration = tmp_path / "gitconfig"
+    write_lf(configuration, f"[core]\n\tattributesFile = {attributes.as_posix()}\n")
+    out = tmp_path / "dist"
+
+    result = release(
+        plugin,
+        "build",
+        "--out",
+        str(out),
+        env={"GIT_CONFIG_GLOBAL": str(configuration)},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert members(out / ARCHIVE) == MEMBERS
+
+
 def test_a_declared_archive_prefix_names_the_directory_and_the_file(
     plugin: Path,
 ) -> None:

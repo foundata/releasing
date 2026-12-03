@@ -63,6 +63,12 @@ and the project adheres to
 
 ### Fixed
 
+- Attributes the machine declares no longer change what `release build`,
+  `release tag create` and `release quay description-set` export: the file
+  `core.attributesFile` names, Git's default `~/.config/git/attributes` and
+  the system-wide attributes file are ignored, so an `export-ignore` there
+  cannot drop a file from an artifact. `.git/info/attributes` still applies,
+  because Git offers no way to ignore it.
 - `release quay description-set` reads its token file through the same code
   as the Packagist credential, so two of its refusals say "credential" where
   they said "token". A token file that is not UTF-8 is refused as before, but

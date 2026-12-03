@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import io
+import os
 import pickle
 import tarfile
 import tempfile
@@ -44,17 +45,25 @@ def archive_git(
     archives: list[Path] = []
 
     def git(
-        root: Path, *arguments: str, stdout: Path | None = None, **_: object
+        root: Path,
+        *arguments: str,
+        stdout: Path | None = None,
+        environment: dict[str, str] | None = None,
+        **_: object,
     ) -> str:
         assert arguments == (
             "-c",
             "core.autocrlf=false",
             "-c",
             "core.eol=lf",
+            "-c",
+            f"core.attributesFile={os.devnull}",
             "archive",
             "--format=tar",
             "revision",
         )
+        # The system-wide attributes are the machine's too.
+        assert environment == {"GIT_ATTR_NOSYSTEM": "1"}
         assert stdout is not None
         archives.append(stdout)
         with tarfile.open(stdout, "w:") as stream:

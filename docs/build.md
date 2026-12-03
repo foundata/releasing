@@ -30,7 +30,12 @@ release build --out "../dist-${version}"
    artifacts. The export ignores the machine's `core.autocrlf` and `core.eol`,
    which Git for Windows sets to convert line endings by default, so the same
    commit produces the same bytes everywhere; an `eol` attribute the
-   repository declares still decides.
+   repository declares still decides. It also ignores the attributes the
+   machine declares, in the file `core.attributesFile` names or Git's default
+   `~/.config/git/attributes`, and in the system-wide file, so an
+   `export-ignore` there cannot drop a file from the artifacts. Git offers no
+   way to ignore `.git/info/attributes`, which still applies; keep it free of
+   `export-ignore` and other export attributes.
 2. Loads the release declaration from the export and runs `version check`
    there, so the version that ships is the committed one. `--expect X.Y.Z`
    pins what that version has to be. A `source-repository` stops here: it is

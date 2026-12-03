@@ -40,6 +40,22 @@ def test_remote_git_calls_are_bounded_and_do_not_prompt(
     assert seen["environment"] is None
 
 
+def test_a_callers_variables_reach_git_beside_the_remotes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(processes, "executable", lambda name: Path("/usr/bin") / name)
+    monkeypatch.setattr(
+        processes, "run", lambda argv, **kwargs: seen.update(kwargs) or ""
+    )
+    processes.git(tmp_path, "archive", environment={"GIT_ATTR_NOSYSTEM": "1"})
+    assert seen["environment"] == {"GIT_ATTR_NOSYSTEM": "1"}
+    processes.git(tmp_path, "ls-remote", "origin", remote=True, environment={"A": "1"})
+    environment = seen["environment"]
+    assert isinstance(environment, dict)
+    assert (environment["A"], environment["GIT_TERMINAL_PROMPT"]) == ("1", "0")
+
+
 def test_a_configured_ssh_command_is_left_alone(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
