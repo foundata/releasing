@@ -61,6 +61,14 @@ and the project adheres to
   `gh release create` call, which keeps the release a draft until every file
   has been uploaded.
 
+### Fixed
+
+- `release quay description-set` reads its token file through the same code
+  as the Packagist credential, so two of its refusals say "credential" where
+  they said "token". A token file that is not UTF-8 is refused as before, but
+  the refusal no longer carries the decoding error, which quoted bytes of the
+  token in a traceback.
+
 
 ## [7.3.1] - 2026-11-29
 

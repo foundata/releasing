@@ -4,6 +4,7 @@
 import io
 import json
 import os
+import traceback
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -61,6 +62,20 @@ def test_a_file_without_exactly_one_token_is_refused(
     path.chmod(0o600)
     with pytest.raises(quay.QuayError, match="token file"):
         quay.read_token(path)
+
+
+def test_a_token_file_that_is_not_utf8_never_shows_its_bytes(tmp_path: Path) -> None:
+    # UnicodeDecodeError quotes the bytes it cannot decode; chained to the
+    # refusal, a traceback would print part of the token.
+    path = tmp_path / "quay.token"
+    path.write_bytes(b"t0ken-\xff-v4lue\n")
+    path.chmod(0o600)
+    with pytest.raises(quay.QuayError, match="is not UTF-8") as caught:
+        quay.read_token(path)
+    shown = "".join(traceback.format_exception(caught.value))
+    assert "can't decode" not in shown
+    assert "0xff" not in shown
+    assert "t0ken" not in shown
 
 
 def test_a_missing_or_oversized_token_file_is_refused(tmp_path: Path) -> None:

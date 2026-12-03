@@ -21,10 +21,7 @@ description Quay stores is read back and compared with what was sent.
 
 import difflib
 import json
-import os
 import re
-import stat
-import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -36,11 +33,11 @@ from urllib.parse import quote, urlsplit
 
 from typing_extensions import override
 
-from releasing import fetch, markdown, processes, reporting
+from releasing import _secret_file, fetch, markdown, processes, reporting
 from releasing._source_export import export
 
 API_URL = "https://quay.io/api/v1"
-MAX_TOKEN_BYTES = 64 * 1024
+MAX_TOKEN_BYTES = _secret_file.MAX_BYTES
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 
@@ -124,44 +121,10 @@ def read_token(path: Path) -> str:
     the current user and grant nothing to group or others. The rules match
     ConClear's, so one file serves both.
     """
-    if path.is_symlink():
-        raise QuayError(f"the token file {path} must not be a symbolic link")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
-        descriptor = os.open(path, flags)
-    except OSError as exc:
-        raise QuayError(f"cannot open the token file {path}: {exc.strerror}") from exc
-    try:
-        status = os.fstat(descriptor)
-        if not stat.S_ISREG(status.st_mode):
-            raise QuayError(f"the token file {path} is not a regular file")
-        if sys.platform != "win32":
-            if status.st_uid != os.getuid():
-                raise QuayError(f"the token file {path} does not belong to you")
-            if stat.S_IMODE(status.st_mode) & 0o077:
-                raise QuayError(
-                    f"the token file {path} is accessible to others; "
-                    "restrict it with chmod 600"
-                )
-        content = b""
-        while len(content) <= MAX_TOKEN_BYTES:
-            chunk = os.read(descriptor, MAX_TOKEN_BYTES + 1 - len(content))
-            if not chunk:
-                break
-            content += chunk
-    except OSError as exc:
-        raise QuayError(f"cannot read the token file {path}: {exc.strerror}") from exc
-    finally:
-        os.close(descriptor)
-    if len(content) > MAX_TOKEN_BYTES:
-        raise QuayError(f"the token file {path} is too large for a token")
-    try:
-        token = content.decode("utf-8").rstrip("\r\n")
-    except UnicodeDecodeError as exc:
-        raise QuayError(f"the token file {path} is not UTF-8") from exc
-    if not token or any(char.isspace() or ord(char) < 32 for char in token):
-        raise QuayError(f"the token file {path} does not hold one token")
-    return token
+        return _secret_file.read(path, what="token file")
+    except _secret_file.SecretFileError as exc:
+        raise QuayError(str(exc)) from exc
 
 
 def prepare(
