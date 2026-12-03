@@ -38,7 +38,15 @@ def read(path: Path, *, what: str = "token file") -> str:
     """
     if path.is_symlink():
         raise SecretFileError(f"the {what} {path} must not be a symbolic link")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    # O_NONBLOCK: opening a named pipe would otherwise wait for a writer
+    # before the type check below could refuse it. It changes nothing for
+    # the regular file that check admits.
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
     try:
         descriptor = os.open(path, flags)
     except OSError as exc:

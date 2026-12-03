@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -74,6 +75,31 @@ def test_a_link_or_a_directory_is_refused(tmp_path: Path, secret_file: Path) -> 
     directory.mkdir(mode=0o700)
     with pytest.raises(_secret_file.SecretFileError, match="not a regular file"):
         _secret_file.read(directory)
+
+
+@POSIX_ONLY
+def test_a_named_pipe_is_refused_without_waiting_for_a_writer(tmp_path: Path) -> None:
+    pipe = tmp_path / "packagist.token"
+    # Windows has no os.mkfifo; POSIX_ONLY skips the test there.
+    make_fifo = getattr(os, "mkfifo")  # noqa: B009
+    make_fifo(pipe, 0o600)
+    outcome: list[BaseException] = []
+
+    def attempt() -> None:
+        try:
+            _secret_file.read(pipe)
+        except BaseException as exc:  # handed to the test thread
+            outcome.append(exc)
+
+    # A daemon thread: a read that waits for a writer must fail the test,
+    # not keep the test run from ending.
+    reader = threading.Thread(target=attempt, daemon=True)
+    reader.start()
+    reader.join(timeout=10)
+    assert not reader.is_alive(), "reading a named pipe waited for a writer"
+    assert len(outcome) == 1
+    assert isinstance(outcome[0], _secret_file.SecretFileError)
+    assert "not a regular file" in str(outcome[0])
 
 
 @POSIX_ONLY
