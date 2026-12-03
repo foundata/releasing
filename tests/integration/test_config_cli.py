@@ -104,6 +104,26 @@ def test_config_check_fails_with_a_reason_and_no_traceback(tmp_path: Path) -> No
     assert b"Traceback" not in result.stderr
 
 
+def test_config_check_names_no_document_for_a_composer_package(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "CHANGELOG.md").write_text("# Changelog\n", encoding="utf-8")
+    (tmp_path / "composer.json").write_text(
+        '{"name": "foundata/identity_from_directory", "version": "v2.2.1"}\n',
+        encoding="utf-8",
+    )
+    (tmp_path / ".releasing.toml").write_text(
+        'repository = "foundata/roundcube-plugin-identity-from-directory"\n'
+        'ecosystem = "composer"\n',
+        encoding="utf-8",
+    )
+
+    result = invoke(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert "readme" not in captured(result.stdout)
+
+
 @pytest.mark.parametrize(
     "declaration, shown",
     [

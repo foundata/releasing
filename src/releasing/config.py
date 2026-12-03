@@ -240,12 +240,7 @@ def load_release_config(
         for number, item in enumerate(_as_list(raw.get("dependency-pins", [])))
     )
     allowed_attribution = _allowed_attribution(raw, where)
-    readmes = tuple(
-        _readme(item, f"{where}readmes[{number}]")
-        for number, item in enumerate(_as_list(raw.get("readmes", [{}])))
-    )
-    if not readmes:
-        raise ConfigError(f"{where}readmes must not be empty; omit it for the default")
+    readmes = _readmes(raw, ecosystem, where)
     archive_prefix = _optional(raw, "archive-prefix", where)
     if archive_prefix is not None:
         if ecosystem != "composer":
@@ -453,6 +448,31 @@ def _pin(item: object, where: str) -> DependencyPin:
     ):
         raise ConfigError(f"{where}.name must be a package name")
     return DependencyPin(file=file, name=name)
+
+
+def _readmes(
+    raw: Mapping[str, object], ecosystem: str, where: str
+) -> tuple[ReadmeConfig, ...]:
+    """The documents the build prepares, by default ``README.md``.
+
+    A Composer package prepares none: Packagist renders the README from the
+    repository and the archive keeps the committed one, so neither a document
+    nor the key is expected there.
+    """
+    if ecosystem == "composer":
+        if "readmes" in raw:
+            raise ConfigError(
+                f'{where}readmes does not apply to ecosystem = "composer": '
+                "Packagist renders the README from the repository"
+            )
+        return ()
+    readmes = tuple(
+        _readme(item, f"{where}readmes[{number}]")
+        for number, item in enumerate(_as_list(raw.get("readmes", [{}])))
+    )
+    if not readmes:
+        raise ConfigError(f"{where}readmes must not be empty; omit it for the default")
+    return readmes
 
 
 def _readme(item: object, where: str) -> ReadmeConfig:

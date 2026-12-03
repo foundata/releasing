@@ -27,6 +27,8 @@ and the project adheres to
 - The `composer` ecosystem and the `packagist` index. A declaration with
   `ecosystem = "composer"` defaults to `index = "packagist"`,
   `version-files = ["composer.json"]` and a Keep a Changelog `CHANGELOG.md`.
+  It prepares no document, so it requires no `README.md` and refuses
+  `readmes`.
 - `release publish` notifies Packagist for `index = "packagist"` and uploads
   nothing: one `POST https://packagist.org/api/update-package` names the forge
   repository. The credential is `USERNAME:API_TOKEN` in a file that only its

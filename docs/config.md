@@ -51,7 +51,7 @@ the project configuration.
 | `tag-format`          | `v{version}`              | Tag name template; must contain `{version}`. |
 | `tag-message`         | `version {version}`       | Annotated tag message; may use `{version}` and `{tag}`. |
 | `dependency-pins`     | none                      | Requirements whose lower bound follows the project's version. |
-| `readmes`             | one entry for `README.md` | Documents prepared for the index; see below. |
+| `readmes`             | one entry for `README.md` | Documents prepared for the index; none and refused for `composer`; see below. |
 | `allowed-attribution` | none                      | Tool attributions the project carries on purpose; see below. |
 | `archive-prefix`      | from `composer.json`      | For `composer` only: the directory every member of the archive lies below; see below. |
 
@@ -111,7 +111,9 @@ the files of version X. The tag is pushed with the release, or the artifacts are
 never uploaded.
 
 A `composer` package prepares no document: Packagist renders the README from
-the repository, and the archive keeps the committed one.
+the repository, and the archive keeps the committed one. It needs no
+`README.md`, and the key is refused for it, so a declaration cannot list
+documents its build never reads.
 
 ### `dependency-pins`<a id="dependency-pins"></a>
 

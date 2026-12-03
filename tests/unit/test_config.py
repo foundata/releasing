@@ -246,6 +246,19 @@ def test_an_archive_prefix_that_is_not_one_safe_directory_is_refused(
         load_release_config(root)
 
 
+def test_a_composer_package_prepares_no_document(tmp_path: Path) -> None:
+    # Packagist renders the README from the repository, so neither a README
+    # nor a readmes entry belongs to the declaration.
+    root = composer(tmp_path)
+    (root / "README.md").unlink()
+    assert load_release_config(root).readmes == ()
+    for declared in ("readmes = []\n", '[[readmes]]\nsource-path = "README.md"\n'):
+        with pytest.raises(
+            ConfigError, match='readmes does not apply to ecosystem = "composer"'
+        ):
+            load_release_config(composer(tmp_path, declared))
+
+
 def test_an_archive_prefix_belongs_to_the_composer_ecosystem(tmp_path: Path) -> None:
     root = project(
         tmp_path, 'repository = "foundata/example"\narchive-prefix = "example"\n'
