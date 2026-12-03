@@ -257,13 +257,15 @@ def _request(
         "User-Agent": fetch.user_agent(contact),
         "Cache-Control": "no-cache",
     }
-    if token is not None:
-        headers["Authorization"] = f"Bearer {token}"
     data = None
     if body is not None:
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    if token is not None:
+        # urllib copies ordinary headers onto the request it makes for a
+        # redirect; an unredirected one reaches the API URL and nothing else.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(request, timeout=fetch.TIMEOUT) as response:
             content = response.read(MAX_RESPONSE_BYTES + 1)

@@ -7,6 +7,7 @@ import os
 import traceback
 import urllib.error
 import urllib.request
+from http.client import HTTPMessage
 from pathlib import Path
 from typing import Any
 
@@ -264,3 +265,27 @@ def test_an_unreachable_quay_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(urllib.request, "urlopen", unreachable)
     with pytest.raises(quay.QuayError, match="no route to host"):
         quay.publish(PREPARED, [REPOSITORY], api=API, token_file=None, dry_run=True)
+
+
+def test_the_token_does_not_follow_a_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A redirected GET goes wherever its Location points; the token stays here.
+    sent: list[urllib.request.Request] = []
+
+    def urlopen(request: urllib.request.Request, timeout: float = 0) -> Response:
+        sent.append(request)
+        return Response(b'{"description": ""}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    quay._request("GET", "https://quay.io/api/v1/repository/o/n", "secret-token")
+    follow = urllib.request.HTTPRedirectHandler().redirect_request(
+        sent[0],
+        io.BytesIO(),
+        302,
+        "Found",
+        HTTPMessage(),
+        "https://elsewhere.invalid/x",
+    )
+
+    assert sent[0].get_header("Authorization") == "Bearer secret-token"
+    assert follow is not None
+    assert follow.get_header("Authorization") is None
