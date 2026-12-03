@@ -16,6 +16,7 @@ and the project adheres to
 
 ### Added
 
+- `release --version` prints the installed version of the tool.
 - `release version check` and `release version bump` recognize the quoted
   `"version"` key of a JSON file's top-level object, such as
   `"version": "v2.2.1",` in Composer's `composer.json`, as a version site. Its
@@ -75,6 +76,9 @@ and the project adheres to
 
 ### Changed
 
+- A release declaration that is a symbolic link is refused, in the working
+  tree and in the commit. A link may name a file outside the revision, even
+  outside the repository, and the release would have followed it.
 - The `User-Agent` of every HTTP request `release` makes names the installed
   version, `foundata-releasing/X.Y.Z` instead of `foundata-releasing`.
   `releasing.fetch.USER_AGENT` is replaced by `releasing.fetch.user_agent()`,
@@ -82,6 +86,10 @@ and the project adheres to
 
 ### Fixed
 
+- A credential file that is a named pipe is refused at once instead of
+  waiting for something to write to it.
+- `release quay description-set` no longer sends its token along a redirect;
+  it reaches the API URL only, as documented.
 - `release tag create` and `release build` read the release declaration from
   the commit they check instead of from its `git archive` export. A
   declaration that `export-ignore` in `.gitattributes` keeps out of archives,
