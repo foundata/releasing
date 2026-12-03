@@ -153,19 +153,24 @@ def execute(
     *,
     dry_run: bool = False,
     environ: Mapping[str, str] | None = None,
+    contact: str | None = None,
 ) -> list[str]:
     """Upload the planned files through the index's own tool, or notify the index.
 
     Return the names of the files sent, which for a notification are none.
     A dry run of the notification still reads the token file when
     ``PACKAGIST_TOKEN_PATH`` names one, in ``environ`` or else the process
-    environment, so an unusable file is found before the real run.
+    environment, so an unusable file is found before the real run. The
+    notification's User-Agent carries ``contact``, the declaration's mail
+    address, when there is one.
     """
     if prepared.index in _NOTIFIED:
         if not prepared.repository_url:
             raise PublishError(f"notifying {prepared.index} needs the repository URL")
         env = os.environ if environ is None else environ
-        _notify_packagist(prepared.repository_url, env, dry_run=dry_run)
+        _notify_packagist(
+            prepared.repository_url, env, dry_run=dry_run, contact=contact
+        )
         return []
     if not prepared.uploads:
         raise PublishError("no artifacts are planned for upload")
@@ -213,7 +218,11 @@ def _upload(index: str, files: tuple[Path, ...]) -> None:
 
 
 def _notify_packagist(
-    repository_url: str, env: Mapping[str, str], *, dry_run: bool
+    repository_url: str,
+    env: Mapping[str, str],
+    *,
+    dry_run: bool,
+    contact: str | None = None,
 ) -> None:
     """Ask Packagist to read the repository again, or say what would be sent."""
     credential = _packagist_credential(env, required=not dry_run)
@@ -231,7 +240,7 @@ def _notify_packagist(
         headers={
             "Accept": "application/json",
             "Content-Type": "application/json",
-            "User-Agent": fetch.USER_AGENT,
+            "User-Agent": fetch.user_agent(contact),
         },
         method="POST",
     )

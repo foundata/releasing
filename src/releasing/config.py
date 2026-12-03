@@ -29,6 +29,12 @@ _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*
 # no separator, no "." or "..", and no dot or hyphen at either end, since
 # Windows drops a trailing dot.
 _ARCHIVE_PREFIX = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
+# One plain address: a dot-atom before the @ and a host name of at least two
+# labels after it, in ASCII. No display name, comment, quoting or list, and
+# nothing that could end the parenthesized comment it is sent in.
+_ATOM = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_CONTACT = re.compile(rf"{_ATOM}(?:\.{_ATOM})*@{_LABEL}(?:\.{_LABEL})+")
 _ECOSYSTEM_DEFAULTS: dict[str, dict[str, object]] = {
     "python": {"index": "pypi", "version-files": ["pyproject.toml"]},
     "ansible-collection": {
@@ -57,6 +63,7 @@ _KEYS = frozenset(
         "readmes",
         "allowed-attribution",
         "archive-prefix",
+        "contact",
     }
 )
 _README_KEYS = frozenset(
@@ -75,6 +82,10 @@ _PIN_KEYS = frozenset({"file", "name"})
 
 class ConfigError(ValueError):
     """The declaration is missing, ambiguous or invalid."""
+
+
+class MissingDeclarationError(ConfigError):
+    """No file declares the release."""
 
 
 @dataclass(frozen=True)
@@ -117,6 +128,8 @@ class ReleaseConfig:
     readmes: tuple[ReadmeConfig, ...] = field(default_factory=lambda: (ReadmeConfig(),))
     # None takes the directory from composer.json's name at the built revision.
     archive_prefix: str | None = None
+    # The address the User-Agent of every request for this project names.
+    contact: str | None = None
 
     @property
     def owner(self) -> str:
@@ -174,7 +187,7 @@ def locate(
         if data is not None:
             candidates.append((standalone, _parse(data, standalone)))
     if not candidates:
-        raise ConfigError(
+        raise MissingDeclarationError(
             f"no release declaration: expected [tool.releasing] in {pyproject}, "
             f"or {' or '.join(STANDALONES)} beside it"
         )
@@ -253,6 +266,12 @@ def load_release_config(
                 "digits, '.', '_' and '-' that starts and ends with a letter or "
                 f"digit: {archive_prefix!r}"
             )
+    contact = _optional(raw, "contact", where)
+    if contact is not None and not is_contact(contact):
+        raise ConfigError(
+            f"{where}contact must be one plain mail address such as "
+            f"releases@example.com, without a name, brackets or a list: {contact!r}"
+        )
     config = ReleaseConfig(
         root=root,
         source=source,
@@ -268,6 +287,7 @@ def load_release_config(
         allowed_attribution=allowed_attribution,
         readmes=readmes,
         archive_prefix=archive_prefix,
+        contact=contact,
     )
     if check_files:
         _check_files(config)
@@ -282,6 +302,22 @@ def is_archive_prefix(value: str) -> bool:
     a letter or digit, so neither ``..`` nor a separator can lead outside it.
     """
     return _ARCHIVE_PREFIX.fullmatch(value) is not None
+
+
+def is_contact(value: str) -> bool:
+    """Whether ``value`` is one plain mail address a User-Agent can carry.
+
+    The local part is a dot-atom and the domain a host name of two labels or
+    more, all ASCII, so the address is a single ``local@host.example`` with no
+    name, comment, quoting, whitespace or parenthesis around or in it.
+    """
+    local, _, domain = value.partition("@")
+    return (
+        _CONTACT.fullmatch(value) is not None
+        and len(value) <= 254
+        and len(local) <= 64
+        and len(domain) <= 253
+    )
 
 
 def _allowed_attribution(raw: Mapping[str, object], where: str) -> tuple[str, ...]:

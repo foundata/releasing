@@ -27,6 +27,10 @@ back in line. Run as a release step, it comes after the image is published and
 names the tag that `latest` now points to, so Quay never describes a version
 it does not serve.
 
+When the repository at `--project` has a declaration, its
+[`contact`](./config.md#contact) goes into the `User-Agent` of every request.
+A declaration that does not load costs only that address, with a warning.
+
 ## Table of contents<a id="toc"></a>
 
 - [What Quay gets](#what-quay-gets)

@@ -19,6 +19,9 @@ because it reads the repository after the notification, not during it. The
 archive built for a Composer package is served by the forge release instead,
 so with a manifest the question for the forge becomes whether that release
 carries exactly the validated files.
+
+``contact`` is the mail address of the declaration's ``contact`` key, which
+every request to an index carries in its User-Agent; the forge carries its own.
 """
 
 import json
@@ -79,6 +82,7 @@ def check_distribution(
     version: str,
     distribution: str | None = None,
     install: bool = True,
+    contact: str | None = None,
 ) -> None:
     """Verify one distribution's published files and, for PyPI, installed version.
 
@@ -90,7 +94,7 @@ def check_distribution(
         manifest, index=index, version=version, distribution=distribution
     )
     problems = compare_with_manifest(
-        selected, index_files(index, distribution, version)
+        selected, index_files(index, distribution, version, contact=contact)
     )
     if problems:
         raise VerificationError(
@@ -116,6 +120,7 @@ def check_packagist(
     *,
     retries: int = PACKAGIST_RETRIES,
     delay: float = PACKAGIST_RETRY_DELAY,
+    contact: str | None = None,
 ) -> IndexReference:
     """Verify that Packagist lists ``version`` at ``revision``, the tag's commit.
 
@@ -124,7 +129,9 @@ def check_packagist(
     again up to ``retries`` times, ``delay`` seconds apart.
     """
     name = composer_name(root, revision)
-    listed = packagist_reference(name, version, retries=retries, delay=delay)
+    listed = packagist_reference(
+        name, version, retries=retries, delay=delay, contact=contact
+    )
     if listed.reference != revision:
         raise VerificationError(
             f"packagist lists {name} {listed.version} at {listed.reference[:12]}, "
@@ -166,10 +173,12 @@ def check_latest(forge: Forge, tag: str) -> None:
     reporting.phase(f"Verified {forge.name} reports {tag} as the latest release")
 
 
-def pypi_files(name: str, version: str) -> list[IndexFile]:
+def pypi_files(
+    name: str, version: str, *, contact: str | None = None
+) -> list[IndexFile]:
     """The files PyPI serves for one version of one distribution."""
     url = f"https://pypi.org/pypi/{name}/{version}/json"
-    document = _get(url)
+    document = _get(url, contact=contact)
     urls = document.get("urls") if isinstance(document, dict) else None
     if not isinstance(urls, list) or not urls:
         raise VerificationError(f"{url}: no files published for {name} {version}")
@@ -184,7 +193,9 @@ def pypi_files(name: str, version: str) -> list[IndexFile]:
     return files
 
 
-def galaxy_files(name: str, version: str) -> list[IndexFile]:
+def galaxy_files(
+    name: str, version: str, *, contact: str | None = None
+) -> list[IndexFile]:
     """The artifact Ansible Galaxy serves for one version of one collection."""
     namespace, _, collection = name.partition(".")
     if not namespace or not collection:
@@ -193,7 +204,7 @@ def galaxy_files(name: str, version: str) -> list[IndexFile]:
         "https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/"
         f"collections/index/{namespace}/{collection}/versions/{version}/"
     )
-    document = _get(url)
+    document = _get(url, contact=contact)
     artifact = document.get("artifact") if isinstance(document, dict) else None
     if not isinstance(artifact, dict):
         raise VerificationError(f"{url}: the published version has no artifact")
@@ -260,7 +271,12 @@ def composer_name(root: Path, revision: str) -> str:
 
 
 def packagist_reference(
-    name: str, version: str, *, retries: int = 0, delay: float = PACKAGIST_RETRY_DELAY
+    name: str,
+    version: str,
+    *,
+    retries: int = 0,
+    delay: float = PACKAGIST_RETRY_DELAY,
+    contact: str | None = None,
 ) -> IndexReference:
     """The commit Packagist records for one tagged version of one package.
 
@@ -276,7 +292,7 @@ def packagist_reference(
     attempt = 0
     while True:
         try:
-            return _packagist_listing(name, version)
+            return _packagist_listing(name, version, contact=contact)
         except UnlistedError as exc:
             if attempt >= retries:
                 if attempt:
@@ -290,10 +306,12 @@ def packagist_reference(
         sleep(delay)
 
 
-def _packagist_listing(name: str, version: str) -> IndexReference:
+def _packagist_listing(
+    name: str, version: str, *, contact: str | None
+) -> IndexReference:
     url = PACKAGIST_METADATA.format(name=name)
     try:
-        document = fetch.get(url)
+        document = fetch.get(url, contact=contact)
     except fetch.NotFoundError as exc:
         raise UnknownPackageError(
             f"{url}: packagist knows no package {name} (HTTP 404); a new package "
@@ -342,12 +360,14 @@ def expand_minified(entries: list[dict[str, object]]) -> list[dict[str, object]]
     return expanded
 
 
-def index_files(index: str, name: str, version: str) -> list[IndexFile]:
+def index_files(
+    index: str, name: str, version: str, *, contact: str | None = None
+) -> list[IndexFile]:
     """The files the declared index serves for one version."""
     if index == "pypi":
-        return pypi_files(name, version)
+        return pypi_files(name, version, contact=contact)
     if index == "galaxy":
-        return galaxy_files(name, version)
+        return galaxy_files(name, version, contact=contact)
     raise VerificationError(f"the {index} index publishes nothing to verify")
 
 
@@ -448,9 +468,9 @@ def latest_tag(forge: Forge) -> str | None:
     return forge_api.latest_release_tag(forge)
 
 
-def _get(url: str) -> object:
+def _get(url: str, *, contact: str | None) -> object:
     try:
-        return fetch.get(url)
+        return fetch.get(url, contact=contact)
     except fetch.NotFoundError as exc:
         raise VerificationError(f"{url}: not published (HTTP 404)") from exc
     except fetch.FetchError as exc:

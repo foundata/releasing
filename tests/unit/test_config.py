@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: foundata GmbH <https://foundata.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import json
 from pathlib import Path
 
 import pytest
@@ -257,6 +258,60 @@ def test_a_composer_package_prepares_no_document(tmp_path: Path) -> None:
             ConfigError, match='readmes does not apply to ecosystem = "composer"'
         ):
             load_release_config(composer(tmp_path, declared))
+
+
+def test_a_contact_is_one_plain_mail_address(tmp_path: Path) -> None:
+    assert (
+        load_release_config(project(tmp_path, 'repository = "a/b"\n')).contact is None
+    )
+    for address in (
+        "releases@example.com",
+        "first.last+releases@mail.example.co.uk",
+        "o'brien@example.org",
+    ):
+        root = project(tmp_path, f'repository = "a/b"\ncontact = "{address}"\n')
+        assert load_release_config(root).contact == address
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "Releases <releases@example.com>",
+        "<releases@example.com>",
+        "releases@example.com, ops@example.com",
+        "releases@example.com ops@example.com",
+        "mailto:releases@example.com",
+        "releases@example.com (Releases)",
+        "releases(at)example.com",
+        "releases@localhost",
+        "releases@example..com",
+        "releases@-example.com",
+        ".releases@example.com",
+        "re..leases@example.com",
+        "r\u00e9leases@example.com",
+        "releases@example.com\n",
+        '"releases"@example.com',
+        "r\\eleases@example.com",
+        "@example.com",
+        "releases@",
+        "x" * 65 + "@example.com",
+        # Each part fits on its own, the whole address does not.
+        "x" * 10 + "@" + ".".join(["a" * 61] * 4) + ".org",
+    ],
+)
+def test_a_contact_that_is_not_one_plain_address_is_refused(
+    tmp_path: Path, value: str
+) -> None:
+    # A JSON string is a TOML basic string, escapes included.
+    root = project(tmp_path, f'repository = "a/b"\ncontact = {json.dumps(value)}\n')
+    with pytest.raises(ConfigError, match="contact must be one plain mail address"):
+        load_release_config(root)
+
+
+def test_a_contact_must_be_a_string(tmp_path: Path) -> None:
+    root = project(tmp_path, 'repository = "a/b"\ncontact = ["a@example.com"]\n')
+    with pytest.raises(ConfigError, match="contact must be a non-empty string"):
+        load_release_config(root)
 
 
 def test_an_archive_prefix_belongs_to_the_composer_ecosystem(tmp_path: Path) -> None:

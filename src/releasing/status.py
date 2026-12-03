@@ -253,7 +253,9 @@ def _index_step(
     if config.index == "none":
         return Step("index", OK, "this ecosystem publishes nothing")
     if config.index == "packagist":
-        return _packagist_step(root, version_string, revision, retries=retries)
+        return _packagist_step(
+            root, version_string, revision, retries=retries, contact=config.contact
+        )
     name = None
     if manifest is not None:
         try:
@@ -265,7 +267,9 @@ def _index_step(
     if name is None:
         return Step("index", UNKNOWN, "pass --manifest to identify the distribution")
     try:
-        published = verify.index_files(config.index, name, version_string)
+        published = verify.index_files(
+            config.index, name, version_string, contact=config.contact
+        )
     except verify.VerificationError as exc:
         if "not published" in str(exc):
             return Step(
@@ -279,7 +283,12 @@ def _index_step(
 
 
 def _packagist_step(
-    root: Path, version_string: str, revision: str | None, *, retries: int
+    root: Path,
+    version_string: str,
+    revision: str | None,
+    *,
+    retries: int,
+    contact: str | None,
 ) -> Step:
     """Whether Packagist lists the version at the commit the local tag names.
 
@@ -296,7 +305,7 @@ def _packagist_step(
         return Step("index", PROBLEM, str(exc))
     try:
         listed = verify.packagist_reference(
-            name, version_string, retries=retries, delay=_RETRY_DELAY
+            name, version_string, retries=retries, delay=_RETRY_DELAY, contact=contact
         )
     except verify.UnknownPackageError:
         return Step("index", PENDING, f"packagist knows no package {name}")

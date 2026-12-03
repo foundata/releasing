@@ -89,7 +89,9 @@ def arrange(
 
     monkeypatch.setattr(processes, "git", git)
 
-    def files(index: str, name: str, version: str) -> list[verify.IndexFile]:
+    def files(
+        index: str, name: str, version: str, *, contact: str | None = None
+    ) -> list[verify.IndexFile]:
         if index_error is not None:
             raise verify.VerificationError(index_error)
         return published or []
@@ -263,7 +265,7 @@ def test_another_unfinished_step_prevents_waiting_for_the_forge(
     elif unfinished == "artifact revision":
         manifest = replace(MANIFEST, source_revision="c" * 40)
     else:
-        monkeypatch.setattr(verify, "index_files", lambda *args: [])
+        monkeypatch.setattr(verify, "index_files", lambda *args, **kwargs: [])
     events = forge_responses(monkeypatch, [False])
 
     report = status.collect(
@@ -825,3 +827,25 @@ def test_a_composer_release_that_is_missing_or_unreachable_is_not_broken(
         detail,
     )
     assert report.broken == ()
+
+
+def test_the_index_is_asked_with_the_declared_contact(
+    ready_project: ReleaseConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str | None] = []
+
+    def files(
+        index: str, name: str, version: str, *, contact: str | None = None
+    ) -> list[verify.IndexFile]:
+        asked.append(contact)
+        return [verify.IndexFile("example-1.0.0.tar.gz", "b" * 64)]
+
+    monkeypatch.setattr(verify, "index_files", files)
+    declared = replace(ready_project, contact="releases@example.com")
+
+    report = status.collect(
+        declared.root, declared, FORGE, "1.0.0", manifest=MANIFEST, wait_for_forge=False
+    )
+
+    assert states(report)["index"] == status.OK
+    assert asked == ["releases@example.com"]

@@ -47,7 +47,9 @@ def invoke(project: Path, manifest: Manifest, *arguments: str) -> int:
 def calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     seen: list[str] = []
 
-    def index_files(index: str, name: str, version: str) -> list[verify.IndexFile]:
+    def index_files(
+        index: str, name: str, version: str, *, contact: str | None = None
+    ) -> list[verify.IndexFile]:
         seen.append(f"index:{index}:{name}:{version}")
         entries = (
             MANIFEST.artifacts[:2] if name == "example" else MANIFEST.artifacts[2:]
@@ -157,7 +159,9 @@ def test_selected_distribution_still_requires_exact_published_files(
         files.append(verify.IndexFile("example-1.0.0-1-py3-none-any.whl", "5" * 64))
         expected = "published but not in the manifest"
 
-    def index_files(index: str, name: str, version: str) -> list[verify.IndexFile]:
+    def index_files(
+        index: str, name: str, version: str, *, contact: str | None = None
+    ) -> list[verify.IndexFile]:
         return files
 
     monkeypatch.setattr(verify, "index_files", index_files)
@@ -217,7 +221,9 @@ def test_galaxy_verifies_the_collection_without_installing_it(
         artifacts=(ManifestEntry("foundata-example-1.0.0.tar.gz", "5" * 64, 50),),
     )
 
-    def index_files(index: str, name: str, version: str) -> list[verify.IndexFile]:
+    def index_files(
+        index: str, name: str, version: str, *, contact: str | None = None
+    ) -> list[verify.IndexFile]:
         calls.append(f"index:{index}:{name}:{version}")
         return [verify.IndexFile("foundata-example-1.0.0.tar.gz", "5" * 64)]
 
@@ -280,3 +286,33 @@ def test_quiet_verification_still_runs_every_check(
     ]
     output = capsys.readouterr()
     assert (output.out, output.err) == ("", "")
+
+
+def test_the_declared_contact_reaches_the_index_and_the_forge(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    declaration = project / "pyproject.toml"
+    declaration.write_text(
+        declaration.read_text(encoding="utf-8") + 'contact = "releases@example.com"\n',
+        encoding="utf-8",
+    )
+    asked: list[str | None] = []
+
+    def index_files(
+        index: str, name: str, version: str, *, contact: str | None = None
+    ) -> list[verify.IndexFile]:
+        asked.append(contact)
+        return [
+            verify.IndexFile(entry.filename, entry.sha256)
+            for entry in MANIFEST.artifacts[:2]
+        ]
+
+    def latest_tag(forge: Forge) -> str:
+        asked.append(forge.contact)
+        return "v1.0.0"
+
+    monkeypatch.setattr(verify, "index_files", index_files)
+    monkeypatch.setattr(verify, "latest_tag", latest_tag)
+
+    assert invoke(project, MANIFEST, "--distribution", "example", "--no-install") == 0
+    assert asked == ["releases@example.com", "releases@example.com"]

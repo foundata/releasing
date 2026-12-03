@@ -9,13 +9,16 @@ import subprocess
 import urllib.error
 import urllib.request
 from email.message import Message
+from pathlib import Path
 from typing import Any
 
 import pytest
 from typing_extensions import override
 
+import releasing
 from releasing import forge_api, reporting
-from releasing.forges import Forge
+from releasing.config import ReleaseConfig
+from releasing.forges import Forge, forge_for
 
 FORGE = Forge(
     "github",
@@ -278,3 +281,29 @@ def test_a_release_document_without_a_usable_asset_list_is_a_forge_error(
     assert str(failure.value).startswith(
         "https://api.github.com/repos/foundata/example/releases/tags/v2.3.0: "
     )
+
+
+@pytest.mark.parametrize("token", [None, "secret"])
+def test_the_declared_contact_goes_into_the_user_agent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, token: str | None
+) -> None:
+    if token is not None:
+        monkeypatch.setenv("GH_TOKEN", token)
+    declared = ReleaseConfig(
+        root=tmp_path,
+        source=tmp_path / "releasing.toml",
+        repository="foundata/example",
+        contact="releases@example.com",
+    )
+    seen = https(monkeypatch, {"tag_name": "v1.0.0", "assets": []})
+
+    assert forge_api.latest_release_tag(forge_for(declared)) == "v1.0.0"
+    assert forge_api.release_assets(forge_for(declared), "v1.0.0") == []
+    assert forge_api.release_exists(FORGE, "v1.0.0")
+
+    product = f"foundata-releasing/{releasing.__version__}"
+    assert [request.get_header("User-agent") for request in seen] == [
+        f"{product} (mailto=releases@example.com)",
+        f"{product} (mailto=releases@example.com)",
+        product,
+    ]

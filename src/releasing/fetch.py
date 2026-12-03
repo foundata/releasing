@@ -9,6 +9,10 @@ revalidated document, wait a bounded time for it, and record the request in the
 narration. Each caller keeps its own vocabulary for what a missing document
 means, because to a forge it is "no release yet" and to an index it is "not
 published".
+
+Every request names this package and its version in its User-Agent, and the
+mail address a project's declaration gives as ``contact``, if any, so a
+service can reach whoever runs the release instead of blocking an address.
 """
 
 import json
@@ -18,13 +22,12 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from releasing import reporting
+from releasing import __version__, reporting
 
 TIMEOUT = 30.0
-USER_AGENT = "foundata-releasing"
+PRODUCT = f"foundata-releasing/{__version__}"
 _HEADERS = {
     "Accept": "application/json",
-    "User-Agent": USER_AGENT,
     # A release asks these questions moments after changing the answer, and an
     # anonymous request is served from a cache that may still hold the previous
     # one. Ask for a revalidated answer rather than a fast one.
@@ -54,17 +57,34 @@ class RateLimitError(FetchError):
         self.reset = reset
 
 
+def user_agent(contact: str | None = None) -> str:
+    """The User-Agent of a request this package makes.
+
+    ``contact`` is the mail address of the declaration's ``contact`` key. It
+    goes into a comment as ``mailto=ADDRESS``, the form Packagist's API
+    documentation asks clients for, and is left out without one.
+    """
+    return PRODUCT if contact is None else f"{PRODUCT} (mailto={contact})"
+
+
 def get(
-    url: str, *, headers: Mapping[str, str] | None = None, timeout: float = TIMEOUT
+    url: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = TIMEOUT,
+    contact: str | None = None,
 ) -> Any:
     """GET one JSON document, narrating the request and what it answered.
 
     ``headers`` adds to the standard ones, for a credential a private
-    repository needs. A 404 raises NotFoundError, which callers translate into
+    repository needs. ``contact`` goes into the User-Agent; see
+    ``user_agent``. A 404 raises NotFoundError, which callers translate into
     their own answer; anything else that goes wrong raises FetchError.
     """
     request = urllib.request.Request(
-        url, headers={**_HEADERS, **(headers or {})}, method="GET"
+        url,
+        headers={**_HEADERS, "User-Agent": user_agent(contact), **(headers or {})},
+        method="GET",
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:

@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from typing_extensions import override
 
+import releasing
 from releasing import fetch
 
 URL = "https://api.example.invalid/releases/latest"
@@ -43,9 +44,32 @@ def test_a_request_carries_the_standard_headers_and_any_added_one(
         "tag_name": "v1.0.0"
     }
     assert captured[0].get_header("Cache-control") == "no-cache"
-    assert captured[0].get_header("User-agent") == fetch.USER_AGENT
+    assert captured[0].get_header("User-agent") == (
+        f"foundata-releasing/{releasing.__version__}"
+    )
     assert captured[0].get_header("Authorization") == "Bearer secret"
     assert captured[0].get_method() == "GET"
+
+
+def test_a_contact_goes_into_the_user_agent_as_packagist_asks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Packagist's API documentation asks for a User-Agent "including
+    # mailto=you@example.com"; a comment keeps it a valid product list.
+    captured: list[Any] = []
+
+    def fake(request: Any, timeout: float = 0) -> Response:
+        captured.append(request)
+        return Response(b"{}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+
+    fetch.get(URL, contact="releases@example.com")
+
+    assert captured[0].get_header("User-agent") == (
+        f"foundata-releasing/{releasing.__version__} (mailto=releases@example.com)"
+    )
+    assert fetch.user_agent() == f"foundata-releasing/{releasing.__version__}"
 
 
 @pytest.mark.parametrize(

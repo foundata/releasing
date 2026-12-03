@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+import releasing
 from releasing import cli
 from tests.support import FakeQuay, write_lf
 
@@ -308,3 +309,42 @@ def test_a_malformed_kroki_url_is_refused_before_any_request(
     assert status == 1
     assert fake.methods() == []
     assert "URL bases must be absolute" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "declaration, contact, warned",
+    [
+        (None, None, False),
+        ('repository = "foundata/oci-example"\n', None, False),
+        (
+            'repository = "foundata/oci-example"\ncontact = "ops@example.com"\n',
+            "ops@example.com",
+            False,
+        ),
+        ('repository = "foundata/oci-example"\ncontact = "Ops <x>"\n', None, True),
+    ],
+)
+def test_the_requests_name_the_contact_of_a_declaration_if_any(
+    repository: Path,
+    token_file: Path,
+    fake: FakeQuay,
+    capsys: pytest.CaptureFixture[str],
+    declaration: str | None,
+    contact: str | None,
+    warned: bool,
+) -> None:
+    # The command needs no declaration; one that does not load costs only
+    # the address, and says so.
+    if declaration is not None:
+        write_lf(repository / ".releasing.toml", declaration)
+
+    status = run(
+        repository, *BASE, "--token-file", str(token_file), "quay.io/foundata/example"
+    )
+
+    output = capsys.readouterr()
+    assert status == 0, output.err
+    product = f"foundata-releasing/{releasing.__version__}"
+    expected = product if contact is None else f"{product} (mailto={contact})"
+    assert {request.get_header("User-agent") for request in fake.requests} == {expected}
+    assert ("WARNING: requests carry no contact address: " in output.err) is warned

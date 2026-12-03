@@ -95,14 +95,16 @@ def _request(forge: Forge, path: str) -> Any | None:
     token = _token(forge)
     if token is not None:
         try:
-            return _over_https(url, {"Authorization": f"Bearer {token}"})
+            return _over_https(
+                url, {"Authorization": f"Bearer {token}"}, contact=forge.contact
+            )
         except fetch.RateLimitError as exc:
             raise ForgeError(str(exc)) from exc
     answered, document = _through_tool(forge, path, url)
     if answered:
         return document
     try:
-        return _over_https(url, {})
+        return _over_https(url, {}, contact=forge.contact)
     except fetch.RateLimitError as exc:
         raise ForgeError(f"{exc}; {_hint(forge)}") from exc
 
@@ -115,10 +117,12 @@ def _token(forge: Forge) -> str | None:
     return None
 
 
-def _over_https(url: str, headers: dict[str, str]) -> Any | None:
+def _over_https(
+    url: str, headers: dict[str, str], *, contact: str | None
+) -> Any | None:
     """GET over HTTPS; a rate limit is left to the caller, who knows how it asked."""
     try:
-        return fetch.get(url, headers=headers)
+        return fetch.get(url, headers=headers, contact=contact)
     except fetch.NotFoundError:
         return None
     except fetch.RateLimitError:

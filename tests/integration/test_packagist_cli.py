@@ -14,7 +14,8 @@ from typing import Any
 import pytest
 from typing_extensions import override
 
-from releasing import cli, verify
+import releasing
+from releasing import cli, status, verify
 from tests.support import FIXTURES, write_lf
 
 pytestmark = pytest.mark.integration
@@ -396,3 +397,36 @@ def test_status_shows_what_packagist_lists_in_the_index_row(
         in output.out
     )
     assert output.out.endswith("v2.2.1: released\n")
+
+
+@pytest.mark.parametrize("contact", [None, "releases@example.com"])
+def test_every_request_names_the_declared_contact(
+    plugin: Path,
+    tmp_path: Path,
+    services: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    contact: str | None,
+) -> None:
+    # The declaration's contact is how a service reaches whoever releases; a
+    # project that declares none sends no address.
+    if contact is not None:
+        with (plugin / "releasing.toml").open("a", encoding="utf-8") as file:
+            file.write(f'contact = "{contact}"\n')
+    monkeypatch.setenv("PACKAGIST_TOKEN_PATH", str(token_file(tmp_path)))
+    monkeypatch.setattr(status, "sleep", lambda seconds: None)
+    revision = git(plugin, "rev-parse", "v2.2.1^{commit}").strip()
+    services["p2"] = listing(revision)
+    path = manifest(tmp_path, revision)
+    project = ["--project", str(plugin)]
+
+    assert cli.main(["publish", str(path), *project]) == 0
+    assert cli.main(["verify", str(path), *project]) == 0
+    assert cli.main(["status", "2.2.1", "--manifest", str(path), *project]) == 0
+
+    agents = {
+        (request.full_url, request.get_header("User-agent"))
+        for request in services["requests"]
+    }
+    product = f"foundata-releasing/{releasing.__version__}"
+    expected = product if contact is None else f"{product} (mailto={contact})"
+    assert agents == {(url, expected) for url in (API, P2, RELEASE, LATEST)}

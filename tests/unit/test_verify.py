@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from typing_extensions import override
 
+import releasing
 from releasing import forge_api, processes, verify
 from releasing.artifacts import Manifest, ManifestEntry
 from releasing.forges import Forge
@@ -358,3 +359,47 @@ def test_check_forge_assets_names_what_differs(
         ),
     )
     verify.check_forge_assets(FORGE, "v2.3.0", COMPOSER)
+
+
+def test_every_index_question_carries_the_contact_it_is_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[Any] = []
+
+    def fake(request: Any, timeout: float = 0) -> Response:
+        captured.append(request)
+        if "galaxy" in request.full_url:
+            payload: object = {
+                "artifact": {"filename": "foundata-example-1.0.0.tar.gz", "sha256": "a"}
+            }
+        elif "packagist" in request.full_url:
+            payload = {
+                "packages": {
+                    "foundata/example": [
+                        {"version": "v1.0.0", "source": {"reference": "a" * 40}}
+                    ]
+                }
+            }
+        else:
+            payload = {
+                "urls": [
+                    {"filename": "example-1.0.0.tar.gz", "digests": {"sha256": "a"}}
+                ]
+            }
+        return Response(json.dumps(payload).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    contact = "releases@example.com"
+
+    verify.index_files("pypi", "example", "1.0.0", contact=contact)
+    verify.index_files("galaxy", "foundata.example", "1.0.0", contact=contact)
+    verify.packagist_reference("foundata/example", "1.0.0", contact=contact)
+    verify.pypi_files("example", "1.0.0")
+
+    product = f"foundata-releasing/{releasing.__version__}"
+    assert [request.get_header("User-agent") for request in captured] == [
+        f"{product} (mailto={contact})",
+        f"{product} (mailto={contact})",
+        f"{product} (mailto={contact})",
+        product,
+    ]

@@ -421,6 +421,7 @@ def _run_config_check(args: argparse.Namespace) -> int:
         )
     )
     print(f"allowed attribution: {', '.join(loaded.allowed_attribution) or 'none'}")
+    print(f"contact: {loaded.contact or 'none'}")
     if loaded.ecosystem == "composer":
         print(
             "archive prefix: "
@@ -933,6 +934,7 @@ def _run_verify(args: argparse.Namespace) -> int:
                 version=found,
                 distribution=args.distribution,
                 install=not args.no_install,
+                contact=loaded.contact,
             )
         verify.check_latest(forge, loaded.tag(found))
     except _RELEASE_ERRORS as exc:
@@ -970,7 +972,7 @@ def _verify_packagist(
             f"the artifacts were built from {built[:12]}, but {tag_name} names "
             f"{revision[:12]}"
         )
-    verify.check_packagist(loaded.root, revision, found)
+    verify.check_packagist(loaded.root, revision, found, contact=loaded.contact)
     if manifest is not None:
         verify.check_forge_assets(forge, tag_name, manifest)
     return found
@@ -1048,7 +1050,7 @@ def _run_publish(args: argparse.Namespace) -> int:
         if found is not None:
             message, hints = found
             reporting.warning(message, problems=hints)
-        sent = publish.execute(prepared, dry_run=args.dry_run)
+        sent = publish.execute(prepared, dry_run=args.dry_run, contact=loaded.contact)
     except _RELEASE_ERRORS as exc:
         reporting.error(str(exc))
         return 1
@@ -1118,6 +1120,7 @@ def _run_quay_description_set(args: argparse.Namespace) -> int:
             api=api,
             token_file=args.token_file,
             dry_run=args.dry_run,
+            contact=_declared_contact(cast(Path, args.project)),
         )
     except (
         quay.QuayError,
@@ -1131,6 +1134,22 @@ def _run_quay_description_set(args: argparse.Namespace) -> int:
         for repository in repositories:
             print(repository.page_url())
     return 0
+
+
+def _declared_contact(project: Path) -> str | None:
+    """The ``contact`` of the project's declaration, for a command that needs none.
+
+    Without a declaration the requests name no address. A declaration that
+    does not load is reported and left out, as the command does not depend on
+    it.
+    """
+    try:
+        return config.load_release_config(project, check_files=False).contact
+    except config.MissingDeclarationError:
+        return None
+    except config.ConfigError as exc:
+        reporting.warning(f"requests carry no contact address: {exc}")
+        return None
 
 
 def _add_quay_description_set(parser: argparse.ArgumentParser) -> None:

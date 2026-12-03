@@ -36,6 +36,7 @@ the project configuration.
   - [`readmes`](#readmes)
   - [`dependency-pins`](#dependency-pins)
   - [`allowed-attribution`](#allowed-attribution)
+  - [`contact`](#contact)
 - [Examples](#examples)
 
 ## Keys<a id="keys"></a>
@@ -54,6 +55,7 @@ the project configuration.
 | `readmes`             | one entry for `README.md` | Documents prepared for the index; none and refused for `composer`; see below. |
 | `allowed-attribution` | none                      | Tool attributions the project carries on purpose; see below. |
 | `archive-prefix`      | from `composer.json`      | For `composer` only: the directory every member of the archive lies below; see below. |
+| `contact`             | none                      | One mail address that every HTTP request for the project carries; see below. |
 
 Ecosystem defaults:
 
@@ -159,6 +161,41 @@ rule is refused for the same reason.
 `--allow-tool-attribution` permits everything for one invocation and names in
 a warning what it let through.
 
+### `contact`<a id="contact"></a>
+
+Every HTTP request `release` makes names the tool and its version in its
+`User-Agent` header, `foundata-releasing/X.Y.Z`. `contact` adds one mail
+address in the form
+[Packagist's API documentation](https://packagist.org/apidoc#best-practices)
+asks clients for, so a service can reach whoever runs the release instead of
+blocking an address:
+
+```toml
+contact = "releases@example.com"
+```
+
+```text
+User-Agent: foundata-releasing/X.Y.Z (mailto=releases@example.com)
+```
+
+The address goes out with every HTTP request the tool makes for that project:
+
+- to PyPI and Ansible Galaxy from `verify` and `status`;
+- to Packagist from `publish`, `verify` and `status`;
+- to the GitHub API from `tag create`, `tag check`, `tag delete`,
+  `forge release-create`, `verify` and `status`;
+- to Quay from `quay description-set`, when the repository it reads has a
+  declaration.
+
+Without the key, no address is sent. The programs `release` runs send their
+own `User-Agent` and no address: `uv`, `ansible-galaxy`, `git`, and `gh`, which
+answers the GitHub questions when it is logged in and neither `GH_TOKEN` nor
+`GITHUB_TOKEN` is set.
+
+The value must be one plain address, `local@host.example`: no display name,
+angle brackets, comment, list or `mailto:` prefix, and only ASCII. Anything
+else is refused, because the address goes into a header as it stands.
+
 ## Examples<a id="examples"></a>
 
 A repository released as its tag, declared in `.releasing.toml` beside a
@@ -199,6 +236,15 @@ A Composer package, in `releasing.toml` beside its `composer.json`:
 ```toml
 repository = "foundata/roundcube-plugin-identity-from-directory"
 ecosystem = "composer"
+```
+
+The same package, naming the address Packagist, GitHub and the other services
+may write to about the tool's requests:
+
+```toml
+repository = "foundata/roundcube-plugin-identity-from-directory"
+ecosystem = "composer"
+contact = "releases@example.com"
 ```
 
 The same package with its archive unpacking to `identity-plugin/` instead:

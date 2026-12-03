@@ -44,6 +44,7 @@ def test_config_check_reports_the_effective_declaration(tmp_path: Path) -> None:
         "tag: vX.Y.Z\n"
         "dependency pins: none\n"
         "allowed attribution: none\n"
+        "contact: none\n"
         "readme: README.md -> refs/tags/{tag}, Mermaid images from https://kroki.io\n"
     )
 
@@ -59,13 +60,15 @@ def test_config_check_reports_the_keys_a_project_declares(tmp_path: Path) -> Non
         'allowed-attribution = ["assisted-by: ^[^<]*$"]\n'
         'dependency-pins = [{ file = "pyproject.toml", name = "example" }]\n'
         'readmes = [{ kroki-url = "https://kroki.example" }, '
-        '{ source-path = "CHANGELOG.md", mermaid-images = false }]\n',
+        '{ source-path = "CHANGELOG.md", mermaid-images = false }]\n'
+        'contact = "releases@example.com"\n',
         encoding="utf-8",
     )
 
     result = invoke(tmp_path)
 
     assert result.returncode == 0, result.stderr
+    assert "contact: releases@example.com\n" in captured(result.stdout)
     assert "dependency pins: example in pyproject.toml\n" in captured(result.stdout)
     assert (
         "readme: README.md -> refs/tags/{tag}, "

@@ -188,17 +188,19 @@ def publish(
     api: str = API_URL,
     token_file: Path | None,
     dry_run: bool = False,
+    contact: str | None = None,
 ) -> None:
     """Set the description of each repository and verify what Quay stores.
 
     A repository that already shows the description is left alone. A dry run
     reads the current descriptions, anonymously without a token file, and
-    shows the differences instead of writing.
+    shows the differences instead of writing. Every request's User-Agent
+    carries ``contact``, a mail address, when there is one.
     """
     token = None if token_file is None else read_token(token_file)
     for repository in repositories:
         url = api + repository.api_path()
-        current = _description(url, token)
+        current = _description(url, token, contact)
         if current == description.text:
             reporting.phase(f"Kept the description of {repository}, already current")
             continue
@@ -210,12 +212,14 @@ def publish(
             raise QuayError("writing a description needs a token file")
         unanswered = None
         try:
-            _request("PUT", url, token, {"description": description.text})
+            _request(
+                "PUT", url, token, {"description": description.text}, contact=contact
+            )
         except _UnansweredError as exc:
             # The write may have arrived; what Quay stores decides.
             reporting.phase(f"Checking whether the write to {repository} arrived")
             unanswered = exc
-        if _description(url, token) != description.text:
+        if _description(url, token, contact) != description.text:
             if unanswered is not None:
                 raise QuayError(
                     f"the write to {repository} got no answer, and Quay does not "
@@ -227,8 +231,8 @@ def publish(
         reporting.phase(f"Published the description of {repository}")
 
 
-def _description(url: str, token: str | None) -> str:
-    document = _request("GET", url, token)
+def _description(url: str, token: str | None, contact: str | None) -> str:
+    document = _request("GET", url, token, contact=contact)
     if not isinstance(document, dict) or "description" not in document:
         raise QuayError(f"{url}: Quay's answer carries no description")
     value = document["description"]
@@ -240,12 +244,17 @@ def _description(url: str, token: str | None) -> str:
 
 
 def _request(
-    method: str, url: str, token: str | None, body: object | None = None
+    method: str,
+    url: str,
+    token: str | None,
+    body: object | None = None,
+    *,
+    contact: str | None = None,
 ) -> Any:
     """Send one request and return its JSON answer, narrating it without the token."""
     headers = {
         "Accept": "application/json",
-        "User-Agent": fetch.USER_AGENT,
+        "User-Agent": fetch.user_agent(contact),
         "Cache-Control": "no-cache",
     }
     if token is not None:

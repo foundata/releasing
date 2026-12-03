@@ -22,7 +22,9 @@ class Forge:
     ``tool`` is the forge's own command-line program, which carries the user's
     login; ``token_variables`` name the environment variables a token is read
     from, first match wins. A forge without a tool is asked anonymously or
-    with a token only, and gets no release entry written.
+    with a token only, and gets no release entry written. ``contact`` is the
+    declaration's mail address, which every request this package sends the
+    forge's API carries in its User-Agent; the tool sends its own.
     """
 
     name: str
@@ -32,6 +34,7 @@ class Forge:
     api: str
     tool: str | None = None
     token_variables: tuple[str, ...] = ()
+    contact: str | None = None
 
     def repository_url(self) -> str:
         """The repository's landing page."""
@@ -92,4 +95,9 @@ def forge_for(config: ReleaseConfig) -> Forge:
         definition = _FORGES[config.forge]
     except KeyError as exc:
         raise ValueError(f"unsupported forge: {config.forge}") from exc
-    return Forge(name=config.forge, repository=config.repository, **definition)  # type: ignore[arg-type]
+    return Forge(
+        name=config.forge,
+        repository=config.repository,
+        contact=config.contact,
+        **definition,  # type: ignore[arg-type]
+    )
