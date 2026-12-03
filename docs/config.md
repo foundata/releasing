@@ -38,8 +38,8 @@ the project configuration.
 | :-------------------- | :------------------------ | :------ |
 | `repository`          | required                  | `owner/name` on the forge. |
 | `forge`               | `github`                  | Where tags and releases live. |
-| `ecosystem`           | `python`                  | `python`, `ansible-collection` or `source-repository`; sets other defaults. |
-| `index`               | by ecosystem              | `pypi`, `galaxy` or `none`. |
+| `ecosystem`           | `python`                  | `python`, `ansible-collection`, `composer` or `source-repository`; sets other defaults. |
+| `index`               | by ecosystem              | `pypi`, `galaxy`, `packagist` or `none`. |
 | `version-files`       | by ecosystem              | Files carrying the version, relative to the project root. |
 | `changelog`           | by ecosystem              | A Keep a Changelog file, or `antsibull` for antsibull-changelog. |
 | `tag-format`          | `v{version}`              | Tag name template; must contain `{version}`. |
@@ -50,17 +50,27 @@ the project configuration.
 
 Ecosystem defaults:
 
-|      Ecosystem       | `index`  |   `version-files`    | `changelog` |
-| :------------------- | :------- | :------------------- | :---------- |
-| `python`             | `pypi`   | `["pyproject.toml"]` | `CHANGELOG.md` |
-| `ansible-collection` | `galaxy` | `["galaxy.yml"]`     | `antsibull` |
-| `source-repository`  | `none`   | `[]`                 | `CHANGELOG.md` |
+|      Ecosystem       |   `index`   |   `version-files`    | `changelog` |
+| :------------------- | :---------- | :------------------- | :---------- |
+| `python`             | `pypi`      | `["pyproject.toml"]` | `CHANGELOG.md` |
+| `ansible-collection` | `galaxy`    | `["galaxy.yml"]`     | `antsibull` |
+| `composer`           | `packagist` | `["composer.json"]`  | `CHANGELOG.md` |
+| `source-repository`  | `none`      | `[]`                 | `CHANGELOG.md` |
 
 A `source-repository` is released as its tag: nothing is built or uploaded,
 and consumers take the repository at that tag. It has no version site by
 default, so its version is the newest released section of the changelog;
 `version-files` may still name a file when the repository keeps one. See
 [Releasing a source repository](./source-repositories.md).
+
+A `composer` package is published by Packagist, which reads it from the
+repository at the release tag; `release publish` only tells Packagist to look,
+see [Notifying Packagist](./publish.md#packagist). Packagist names the package
+after the `name` in the `composer.json` at the repository's root, so `verify`
+and `status` read the name from that file at the release tag rather than from a
+key here. The package name and the repository name may differ, as
+`foundata/identity_from_directory` and
+`foundata/roundcube-plugin-identity-from-directory` do.
 
 Unknown keys are rejected, so a misspelled key cannot silently fall back to a
 default. Paths must be relative, inside the project and without `..`.
@@ -160,6 +170,13 @@ dependency-pins = [
 
 [[tool.releasing.readmes]]
 copies = ["packages/scanmole/README.md", "packages/scanmole-gui/README.md"]
+```
+
+A Composer package, in `releasing.toml` beside its `composer.json`:
+
+```toml
+repository = "foundata/roundcube-plugin-identity-from-directory"
+ecosystem = "composer"
 ```
 
 An Ansible collection, in `releasing.toml` (or `.releasing.toml`):

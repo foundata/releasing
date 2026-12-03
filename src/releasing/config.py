@@ -20,8 +20,8 @@ from releasing import attribution, markdown
 PYPROJECT = "pyproject.toml"
 STANDALONES = ("releasing.toml", ".releasing.toml")
 FORGES = ("github",)
-INDEXES = ("pypi", "galaxy", "none")
-ECOSYSTEMS = ("python", "ansible-collection", "source-repository")
+INDEXES = ("pypi", "galaxy", "packagist", "none")
+ECOSYSTEMS = ("python", "ansible-collection", "composer", "source-repository")
 CHANGELOG_FORMATS = ("keep-a-changelog", "antsibull")
 _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
 _ECOSYSTEM_DEFAULTS: dict[str, dict[str, object]] = {
@@ -31,6 +31,9 @@ _ECOSYSTEM_DEFAULTS: dict[str, dict[str, object]] = {
         "version-files": ["galaxy.yml"],
         "changelog": "antsibull",
     },
+    # Packagist reads the release from the repository at its tag, and names the
+    # package after composer.json there; nothing about it is declared here.
+    "composer": {"index": "packagist", "version-files": ["composer.json"]},
     # A source repository is released as its tag: nothing is built or uploaded,
     # and the version lives in the changelog and the tag rather than in a file.
     "source-repository": {"index": "none", "version-files": []},

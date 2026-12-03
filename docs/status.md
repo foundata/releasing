@@ -31,11 +31,11 @@ ok       forge release      github has a release for v2.0.0
 ## The four states<a id="the-four-states"></a>
 
 `ok` is done. `pending` is not done yet, with nothing wrong. `problem` is done
-wrongly and needs attention rather than continuation, such as a lightweight
-tag, a tag that differs between the remote and this repository, artifacts
-built from a commit the tag does not name, or an index serving different bytes
-than were validated. `unknown` is a service that could not be reached, which
-is neither progress nor breakage.
+wrongly and needs attention rather than continuation, such as a lightweight tag,
+a tag that differs between the remote and this repository, artifacts built from
+a commit the tag does not name, an index serving different bytes than were
+validated, or Packagist listing another commit than the tag names. `unknown` is
+a service that could not be reached, which is neither progress nor breakage.
 
 ## Exit status<a id="exit-status"></a>
 
@@ -51,15 +51,28 @@ index. With `--manifest` it also compares the recorded digests against what
 the index serves and the recorded revision against the tag, which is the check
 that catches artifacts built from the wrong commit.
 
+For `index = "packagist"` the index row needs no manifest. It compares the
+commit Packagist lists for the version with the commit the local tag names,
+under the package name `composer.json` states at that commit, as
+[`release verify`](./verify.md#packagist) does. Without a local tag the row is
+`pending`; a version or package Packagist does not list is `pending` as well.
+
+```text
+ok       index              packagist lists foundata/identity_from_directory v2.2.1 at 2aba9008ce08
+```
+
 The remote asked about the tag is the one the current branch tracks, and
 `origin` when the branch tracks nothing; `--remote NAME` names another one.
 
 When every other step is `ok`, a missing forge release is checked up to three
-more times, waiting five seconds between attempts. Success stops the retries;
-API errors stop them with `unknown`. `--no-wait` checks once.
+more times, waiting five seconds between attempts. A version Packagist does not
+list yet is checked the same way when every step before the index is `ok`.
+Success stops the retries; API errors stop them with `unknown`. `--no-wait`
+checks once.
 
-Retries add at most 15 seconds of waiting, plus HTTP request time. Progress
-goes to stderr unless `--quiet` is set; stdout contains only the final report.
+Retries add at most 15 seconds of waiting each for Packagist and the forge,
+plus HTTP request time. Progress goes to stderr unless `--quiet` is set; stdout
+contains only the final report.
 
 `--offline` queries neither the remote, the index nor the forge, and reports
 those facts as `unknown`. Without it, an unreachable service degrades to

@@ -24,6 +24,21 @@ and the project adheres to
   `.json` file that parses and has no other site, so every file that had one
   site keeps exactly that site. A `"version"` nested deeper is not a site, and
   a top-level object that states it twice fails.
+- The `composer` ecosystem and the `packagist` index. A declaration with
+  `ecosystem = "composer"` defaults to `index = "packagist"`,
+  `version-files = ["composer.json"]` and a Keep a Changelog `CHANGELOG.md`.
+- `release publish` notifies Packagist for `index = "packagist"` and uploads
+  nothing: one `POST https://packagist.org/api/update-package` names the forge
+  repository. The credential is `USERNAME:API_TOKEN` in a file that only its
+  owner may read, named by `PACKAGIST_TOKEN_PATH`. It is sent only in the
+  `Authorization` header, never shown in narration or messages, and `--dry-run`
+  shows the request with the token replaced by `********`.
+- `release verify` and `release status` check that Packagist lists the version
+  at the commit the release tag names, under the package name `composer.json`
+  states at that commit. `verify` takes the manifest as optional for Packagist,
+  and asks again for up to a minute while Packagist has not listed the version
+  yet; `status` waits as it does for a forge release, and `--no-wait` skips
+  both waits.
 
 
 ## [7.3.1] - 2026-11-29

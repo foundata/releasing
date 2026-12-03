@@ -174,6 +174,28 @@ def test_ecosystem_defaults_for_collections_and_source_repositories(
     assert config.changelog == "CHANGELOG.md"
 
 
+def test_a_composer_package_is_announced_to_packagist(tmp_path: Path) -> None:
+    root = project(
+        tmp_path,
+        'repository = "foundata/roundcube-plugin-identity-from-directory"\n'
+        'ecosystem = "composer"\n',
+        standalone="releasing.toml",
+    )
+    (root / "composer.json").write_text(
+        '{"name": "foundata/identity_from_directory", "version": "v2.2.1"}\n',
+        encoding="utf-8",
+    )
+    config = load_release_config(root)
+    assert (config.index, config.version_files) == ("packagist", ("composer.json",))
+    assert (config.changelog, config.changelog_format) == (
+        "CHANGELOG.md",
+        "keep-a-changelog",
+    )
+    (root / "composer.json").unlink()
+    with pytest.raises(ConfigError, match=r"missing below .*: composer\.json"):
+        load_release_config(root)
+
+
 def test_the_former_hugo_ecosystem_is_named_a_source_repository(
     tmp_path: Path,
 ) -> None:

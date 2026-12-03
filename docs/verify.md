@@ -8,7 +8,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
 `release verify` checks the published artifacts and the forge release, stopping
 at the first failure. For PyPI, it also checks an isolated installation. A
 project that uploads nothing verifies its tag instead of artifacts; see
-[A release that is a tag](#a-release-that-is-a-tag).
+[A release that is a tag](#a-release-that-is-a-tag). A Composer package is
+verified against the commit Packagist lists; see
+[A release Packagist reads](#packagist).
 
 ```sh
 release verify "../dist-${version}/artifacts.json"
@@ -65,3 +67,37 @@ The command only reads. It creates no release and uploads nothing. The forge
 request uses a token from the environment, the logged-in `gh`, or goes
 anonymous, in that order; see
 [How the forge is asked](./forge-release.md#how-the-forge-is-asked).
+
+## A release Packagist reads<a id="packagist"></a>
+
+Packagist serves no file of its own: it reads the repository at the tag. For
+`index = "packagist"` the command checks that the release tag is published as
+for [a release that is a tag](#a-release-that-is-a-tag), that Packagist lists
+the version at the commit that tag names, and that the forge reports the tag
+as latest.
+
+```sh
+release verify --version "${version}"
+release verify "../dist-${version}/artifacts.json"
+```
+
+The package name is the `name` that `composer.json` at the repository's root
+states at the tagged commit, because Packagist takes it from there. The command
+reads
+[Packagist's metadata of tagged versions](https://packagist.org/apidoc#get-package-metadata-v2),
+`https://repo.packagist.org/p2/VENDOR/PACKAGE.json`, restores the entries
+Packagist stores as changes from the one before, and finds the version with or
+without a leading `v`, since Packagist spells it the way the tag or the
+`version` in `composer.json` does. The entry's `source.reference` must be the
+tag's commit.
+
+Packagist reads the repository after [the notification](./publish.md#packagist)
+rather than while answering it. A version it does not list yet is therefore
+asked for again up to six more times, ten seconds apart, before the command
+gives up; a package it does not know at all is reported with the address that
+submits it.
+
+The manifest is optional here. It names the version, and the revision it
+records must be the tag's commit. Without a manifest, `--version` names the
+version, and without either, the version sites do. `--distribution` and
+`--no-install` do not apply.

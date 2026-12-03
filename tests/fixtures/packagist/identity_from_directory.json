@@ -1,0 +1,50 @@
+{
+  "minified": "composer/2.0",
+  "packages": {
+    "foundata/identity_from_directory": [
+      {
+        "name": "foundata/identity_from_directory",
+        "description": "Populate and maintain user identities automatically on each login, based on corresponding LDAP or Active Directory user data.",
+        "version": "v2.2.1",
+        "version_normalized": "2.2.1.0",
+        "source": {
+          "url": "https://github.com/foundata/roundcube-plugin-identity-from-directory.git",
+          "type": "git",
+          "reference": "2aba9008ce08b4a2b78edbc7268bb44f526ce847"
+        },
+        "type": "roundcube-plugin",
+        "time": "2024-05-13T23:33:52+00:00"
+      },
+      {
+        "version": "v2.2.0",
+        "version_normalized": "2.2.0.0",
+        "source": {
+          "url": "https://github.com/foundata/roundcube-plugin-identity-from-directory.git",
+          "type": "git",
+          "reference": "fb2a62713051a11977fcc3779583ba8a4f7488bf"
+        },
+        "time": "2024-05-10T23:33:28+00:00"
+      },
+      {
+        "version": "2.0.0",
+        "version_normalized": "2.0.0.0",
+        "source": {
+          "url": "https://github.com/foundata/roundcube-plugin-identity-from-directory.git",
+          "type": "git",
+          "reference": "0c66eb22b666dd88be0af734359a7acf48065216"
+        },
+        "time": "2024-04-28T19:01:28+00:00"
+      },
+      {
+        "version": "v1.0.0",
+        "version_normalized": "1.0.0.0",
+        "source": {
+          "url": "https://github.com/foundata/roundcube-plugin-identity-from-directory.git",
+          "type": "git",
+          "reference": "718c2038e1f6f3858df2d779f90b5358efb91f8f"
+        },
+        "time": "2024-04-01T02:05:31+00:00"
+      }
+    ]
+  }
+}

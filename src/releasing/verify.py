@@ -10,18 +10,48 @@ latest release? A release that cannot answer all three is not finished.
 A project that publishes no artifact has no index to ask. Its release is the
 tag, so the questions become whether the remote holds the release tag and
 whether the forge reports it as latest.
+
+Packagist serves no file of its own either: it reads the repository at the
+tag. Its question is whether it lists the version at the commit the release
+tag names, under the package name composer.json states at that commit. A
+version Packagist has not listed yet is asked for again for about a minute,
+because it reads the repository after the notification, not during it.
 """
 
+import json
 import re
 from dataclasses import dataclass, replace
+from pathlib import Path
+from time import sleep
 
 from releasing import fetch, forge_api, processes, reporting
 from releasing.artifacts import Manifest, ManifestEntry
 from releasing.forges import Forge
 
+PACKAGIST_METADATA = "https://repo.packagist.org/p2/{name}.json"
+PACKAGIST_RETRIES = 6
+PACKAGIST_RETRY_DELAY = 10.0
+_PACKAGIST_SUBMIT = "https://packagist.org/packages/submit"
+# Composer's rule for a package name, from its composer.json schema, written
+# with a mandatory separator between runs so that matching cannot backtrack.
+_COMPOSER_NAME = re.compile(
+    r"[a-z0-9]+(?:[_.-][a-z0-9]+)*/[a-z0-9]+(?:(?:[_.]|-{1,2})[a-z0-9]+)*"
+)
+# Composer 2 metadata lists each version as the change from the one before it.
+_MINIFIED = "composer/2.0"
+_UNSET = "__unset"
+
 
 class VerificationError(RuntimeError):
     """The published release could not be verified."""
+
+
+class UnlistedError(VerificationError):
+    """The index does not list the version, which may only mean not yet."""
+
+
+class UnknownPackageError(VerificationError):
+    """The index knows no package of that name, so it lists no version either."""
 
 
 @dataclass(frozen=True)
@@ -30,6 +60,18 @@ class IndexFile:
 
     filename: str
     sha256: str
+
+
+@dataclass(frozen=True)
+class IndexReference:
+    """The source commit an index records for a version it reads from the forge.
+
+    ``version`` is the index's own spelling, such as ``v2.2.1`` on Packagist.
+    """
+
+    name: str
+    version: str
+    reference: str
 
 
 def check_distribution(
@@ -67,6 +109,33 @@ def check_distribution(
         reporting.phase(
             f"Verified an isolated install reports {distribution} {reported}"
         )
+
+
+def check_packagist(
+    root: Path,
+    revision: str,
+    version: str,
+    *,
+    retries: int = PACKAGIST_RETRIES,
+    delay: float = PACKAGIST_RETRY_DELAY,
+) -> IndexReference:
+    """Verify that Packagist lists ``version`` at ``revision``, the tag's commit.
+
+    The package name is the one composer.json states at ``revision`` in the
+    repository at ``root``. A version Packagist does not list yet is asked for
+    again up to ``retries`` times, ``delay`` seconds apart.
+    """
+    name = composer_name(root, revision)
+    listed = packagist_reference(name, version, retries=retries, delay=delay)
+    if listed.reference != revision:
+        raise VerificationError(
+            f"packagist lists {name} {listed.version} at {listed.reference[:12]}, "
+            f"but the tag names {revision[:12]}"
+        )
+    reporting.phase(
+        f"Verified packagist lists {name} {listed.version} at {revision[:12]}"
+    )
+    return listed
 
 
 def check_latest(forge: Forge, tag: str) -> None:
@@ -114,6 +183,111 @@ def galaxy_files(name: str, version: str) -> list[IndexFile]:
     if not isinstance(filename, str) or not isinstance(digest, str):
         raise VerificationError(f"{url}: the artifact lacks a name or digest")
     return [IndexFile(filename, digest)]
+
+
+def composer_name(root: Path, revision: str) -> str:
+    """The package name composer.json states at ``revision``.
+
+    Packagist names a package after the composer.json at the repository's root
+    and keeps that name, so the committed file is the authority rather than a
+    second declaration that could drift from it.
+    """
+    where = f"composer.json at {revision[:12]}"
+    try:
+        text = processes.git(root, "show", f"{revision}:composer.json")
+    except processes.ProcessError as exc:
+        raise VerificationError(f"cannot read {where}: {exc}") from exc
+    try:
+        document = json.loads(text)
+    except ValueError as exc:
+        raise VerificationError(f"{where} is not valid JSON: {exc}") from exc
+    name = document.get("name") if isinstance(document, dict) else None
+    if not isinstance(name, str) or not _COMPOSER_NAME.fullmatch(name):
+        raise VerificationError(f"{where} states no package name as vendor/name")
+    return name
+
+
+def packagist_reference(
+    name: str, version: str, *, retries: int = 0, delay: float = PACKAGIST_RETRY_DELAY
+) -> IndexReference:
+    """The commit Packagist records for one tagged version of one package.
+
+    Packagist spells a version as its tag or as composer.json's ``version``,
+    with or without a leading ``v``; both match. A version it does not list
+    raises UnlistedError after ``retries`` more attempts ``delay`` seconds
+    apart. A package it does not know raises UnknownPackageError at once,
+    because a package is submitted by hand rather than appearing on its own;
+    any other failure stops at once too.
+    """
+    if not _COMPOSER_NAME.fullmatch(name):
+        raise VerificationError(f"not a Composer package name: {name!r}")
+    attempt = 0
+    while True:
+        try:
+            return _packagist_listing(name, version)
+        except UnlistedError as exc:
+            if attempt >= retries:
+                if attempt:
+                    raise UnlistedError(f"{exc} after {attempt + 1} checks") from exc
+                raise
+        attempt += 1
+        reporting.phase(
+            f"Re-checking packagist for {name} {version} in {delay:g}s "
+            f"({attempt}/{retries}): not listed yet"
+        )
+        sleep(delay)
+
+
+def _packagist_listing(name: str, version: str) -> IndexReference:
+    url = PACKAGIST_METADATA.format(name=name)
+    try:
+        document = fetch.get(url)
+    except fetch.NotFoundError as exc:
+        raise UnknownPackageError(
+            f"{url}: packagist knows no package {name} (HTTP 404); a new package "
+            f"is submitted once at {_PACKAGIST_SUBMIT}"
+        ) from exc
+    except fetch.FetchError as exc:
+        raise VerificationError(str(exc)) from exc
+    packages = document.get("packages") if isinstance(document, dict) else None
+    entries = packages.get(name) if isinstance(packages, dict) else None
+    if not isinstance(entries, list) or not all(
+        isinstance(entry, dict) for entry in entries
+    ):
+        raise VerificationError(f"{url}: no version list for {name}")
+    if document.get("minified") == _MINIFIED:
+        entries = expand_minified(entries)
+    spellings = (version, f"v{version}")
+    for entry in entries:
+        spelled = entry.get("version")
+        if isinstance(spelled, str) and spelled in spellings:
+            source = entry.get("source")
+            reference = source.get("reference") if isinstance(source, dict) else None
+            if not isinstance(reference, str) or not reference:
+                raise VerificationError(
+                    f"{url}: {name} {spelled} records no source reference"
+                )
+            return IndexReference(name, spelled, reference)
+    raise UnlistedError(f"{url}: packagist does not list {name} {version}")
+
+
+def expand_minified(entries: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Restore Composer 2 metadata that states each version as a change.
+
+    Each entry holds only the keys that differ from the entry before it, and
+    ``"__unset"`` removes a key, as Composer's MetadataMinifier writes them.
+    """
+    expanded = []
+    current: dict[str, object] = {}
+    for entry in entries:
+        current = dict(current)
+        for key, value in entry.items():
+            if value == _UNSET:
+                current.pop(key, None)
+            else:
+                current[key] = value
+        expanded.append(current)
+    return expanded
 
 
 def index_files(index: str, name: str, version: str) -> list[IndexFile]:

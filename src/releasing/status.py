@@ -23,10 +23,11 @@ from releasing.config import ReleaseConfig
 from releasing.forges import Forge
 
 # A report is run interactively; an unreachable remote should not hold it for
-# the full bound that a correctness-critical command accepts.
+# the full bound that a correctness-critical command accepts. The same goes
+# for waiting on a forge release or a Packagist version that is not visible yet.
 REMOTE_QUERY_TIMEOUT = 20.0
-_FORGE_RETRIES = 3
-_FORGE_RETRY_DELAY = 5.0
+_RETRIES = 3
+_RETRY_DELAY = 5.0
 
 OK = "ok"
 PENDING = "pending"
@@ -76,7 +77,8 @@ def collect(
     """Gather what is true of ``version_string`` locally, on the index and the forge.
 
     Retry a missing forge release only when every other step is complete and
-    ``wait_for_forge`` is true.
+    ``wait_for_forge`` is true. A version Packagist does not list yet is
+    retried under the same condition, judged by the steps before it.
     """
     tag = config.tag(version_string)
     steps = [_changelog_step(root, config, forge, version_string)]
@@ -120,14 +122,28 @@ def collect(
         steps.append(Step("index", UNKNOWN, "not queried"))
         steps.append(Step("forge release", UNKNOWN, "not queried"))
         return Status(version_string, tag, tuple(steps))
-    steps.append(_index_step(config, version_string, manifest))
-    retries = (
-        _FORGE_RETRIES
-        if wait_for_forge and all(step.state == OK for step in steps)
-        else 0
+    steps.append(
+        _index_step(
+            root,
+            config,
+            version_string,
+            manifest,
+            revision=tag_state.revision,
+            retries=_retries(steps, wait=wait_for_forge),
+        )
     )
-    steps.append(_forge_step(forge, tag, retries=retries))
+    steps.append(_forge_step(forge, tag, retries=_retries(steps, wait=wait_for_forge)))
     return Status(version_string, tag, tuple(steps))
+
+
+def _retries(steps: list[Step], *, wait: bool) -> int:
+    """How often to ask again for what is not visible yet: only at the end.
+
+    Waiting is worth it when every earlier step is done, which is the moment
+    right after publishing; in the middle of a release it only delays the
+    report of what is still to do.
+    """
+    return _RETRIES if wait and all(step.state == OK for step in steps) else 0
 
 
 def _changelog_step(
@@ -217,10 +233,18 @@ def _tag_steps(
 
 
 def _index_step(
-    config: ReleaseConfig, version_string: str, manifest: Manifest | None
+    root: Path,
+    config: ReleaseConfig,
+    version_string: str,
+    manifest: Manifest | None,
+    *,
+    revision: str | None,
+    retries: int,
 ) -> Step:
     if config.index == "none":
         return Step("index", OK, "this ecosystem publishes nothing")
+    if config.index == "packagist":
+        return _packagist_step(root, version_string, revision, retries=retries)
     name = None
     if manifest is not None:
         try:
@@ -245,14 +269,55 @@ def _index_step(
     return Step("index", OK, f"{config.index} serves the validated files")
 
 
+def _packagist_step(
+    root: Path, version_string: str, revision: str | None, *, retries: int
+) -> Step:
+    """Whether Packagist lists the version at the commit the local tag names.
+
+    The tag decides both the package name, from composer.json at its commit,
+    and the commit Packagist has to report, so without one there is nothing
+    to compare yet. The manifest plays no part: Packagist read the
+    repository, not the files built from it.
+    """
+    if revision is None:
+        return Step("index", PENDING, "no tag to compare packagist with")
+    try:
+        name = verify.composer_name(root, revision)
+    except verify.VerificationError as exc:
+        return Step("index", PROBLEM, str(exc))
+    try:
+        listed = verify.packagist_reference(
+            name, version_string, retries=retries, delay=_RETRY_DELAY
+        )
+    except verify.UnknownPackageError:
+        return Step("index", PENDING, f"packagist knows no package {name}")
+    except verify.UnlistedError:
+        checks = f" after {retries + 1} checks" if retries else ""
+        return Step(
+            "index", PENDING, f"packagist does not list {name} {version_string}{checks}"
+        )
+    except verify.VerificationError as exc:
+        return Step("index", UNKNOWN, str(exc))
+    if listed.reference != revision:
+        return Step(
+            "index",
+            PROBLEM,
+            f"packagist lists {listed.version} at {listed.reference[:12]}, "
+            f"tag names {revision[:12]}",
+        )
+    return Step(
+        "index", OK, f"packagist lists {name} {listed.version} at {revision[:12]}"
+    )
+
+
 def _forge_step(forge: Forge, tag: str, *, retries: int) -> Step:
     for attempt in range(retries + 1):
         if attempt:
             reporting.phase(
-                f"Re-checking {forge.name} release {tag} in {_FORGE_RETRY_DELAY:g}s "
+                f"Re-checking {forge.name} release {tag} in {_RETRY_DELAY:g}s "
                 f"({attempt}/{retries}): not visible yet"
             )
-            sleep(_FORGE_RETRY_DELAY)
+            sleep(_RETRY_DELAY)
         try:
             exists = forge_api.release_exists(forge, tag)
         except forge_api.ForgeError as exc:

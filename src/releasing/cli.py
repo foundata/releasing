@@ -910,6 +910,8 @@ def _run_verify(args: argparse.Namespace) -> int:
             reporting.phase(
                 f"Verified {remote} has {loaded.tag(found)} at {revision[:12]}"
             )
+        elif loaded.index == "packagist":
+            found = _verify_packagist(args, loaded, forge)
         else:
             if args.manifest is None:
                 raise ValueError(
@@ -932,6 +934,38 @@ def _run_verify(args: argparse.Namespace) -> int:
         reporting.error(str(exc))
         return 1
     return 0
+
+
+def _verify_packagist(
+    args: argparse.Namespace, loaded: config.ReleaseConfig, forge: forges.Forge
+) -> str:
+    """Verify that Packagist lists the pushed tag's commit; return the version.
+
+    Packagist reads the repository, so the tag is what it must agree with. A
+    manifest is optional and names the version; the revision it records must
+    then be the tag's too.
+    """
+    manifest = (
+        None
+        if args.manifest is None
+        else artifacts.load_manifest(cast(Path, args.manifest))
+    )
+    recorded = "" if manifest is None else manifest.version
+    if args.version is not None and recorded and recorded != args.version:
+        raise ValueError(f"the manifest records {recorded}, not {args.version}")
+    found = recorded or args.version or _stated_version(loaded)
+    tag_name = loaded.tag(found)
+    remote = _remote(args, loaded)
+    revision = tag.check_published(loaded.root, loaded, forge, found, remote=remote)
+    reporting.phase(f"Verified {remote} has {tag_name} at {revision[:12]}")
+    built = None if manifest is None else manifest.source_revision
+    if built is not None and built != revision:
+        raise verify.VerificationError(
+            f"the artifacts were built from {built[:12]}, but {tag_name} names "
+            f"{revision[:12]}"
+        )
+    verify.check_packagist(loaded.root, revision, found)
+    return found
 
 
 def _run_status(args: argparse.Namespace) -> int:
@@ -995,7 +1029,12 @@ def _run_publish(args: argparse.Namespace) -> int:
         loaded = _load_config(args)
         manifest_path = cast(Path, args.manifest)
         manifest = artifacts.load_manifest(manifest_path)
-        prepared = publish.plan(manifest, manifest_path.parent, index=loaded.index)
+        prepared = publish.plan(
+            manifest,
+            manifest_path.parent,
+            index=loaded.index,
+            repository_url=forges.forge_for(loaded).repository_url(),
+        )
         # Also during a dry run: finding out then is the point of one.
         found = publish.credential_warning(loaded.index)
         if found is not None:
@@ -1509,14 +1548,14 @@ def build_parser() -> argparse.ArgumentParser:
         "manifest",
         nargs="?",
         type=Path,
-        help="the manifest written by release build; none for a project that "
-        "publishes no artifact",
+        help="the manifest written by release build; optional for Packagist, "
+        "none for a project that publishes no artifact",
     )
     verify_parser.add_argument(
         "--version",
         metavar="X.Y.Z",
         help="the version the manifest must record, or the version to verify "
-        "for a project without a manifest",
+        "without a manifest",
     )
     _add_remote(verify_parser, "the remote that must hold the release tag")
     verify_parser.add_argument(
@@ -1545,7 +1584,8 @@ def build_parser() -> argparse.ArgumentParser:
     status_parser.add_argument(
         "--no-wait",
         action="store_true",
-        help="do not retry a forge release that is not yet visible",
+        help="do not retry a forge release or a Packagist version that is not "
+        "yet visible",
     )
     status_parser.set_defaults(run=_run_status)
     push_parser = commands.add_parser(
@@ -1563,7 +1603,7 @@ def build_parser() -> argparse.ArgumentParser:
     push_parser.set_defaults(run=_run_push)
     publish_parser = commands.add_parser(
         "publish",
-        help="upload exactly the files a manifest names",
+        help="upload exactly the files a manifest names, or notify Packagist",
         description=publish.__doc__,
     )
     _add_project(publish_parser)
@@ -1571,7 +1611,9 @@ def build_parser() -> argparse.ArgumentParser:
         "manifest", type=Path, help="the manifest written by release build"
     )
     publish_parser.add_argument(
-        "--dry-run", action="store_true", help="list the files without uploading"
+        "--dry-run",
+        action="store_true",
+        help="list the files or show the notification without sending anything",
     )
     publish_parser.set_defaults(run=_run_publish)
     forge_parser = commands.add_parser("forge", help="the forge's own release entry")

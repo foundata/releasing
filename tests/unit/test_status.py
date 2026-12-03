@@ -1,17 +1,25 @@
 # SPDX-FileCopyrightText: foundata GmbH <https://foundata.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import io
+import json
+import urllib.error
+import urllib.request
 from collections.abc import Iterable
 from dataclasses import replace
+from email.message import Message
 from pathlib import Path
+from typing import Any
 
 import pytest
+from typing_extensions import override
 
 from releasing import forge_api, processes, status, verify
 from releasing import tag as tagging
 from releasing.artifacts import Manifest, ManifestEntry
 from releasing.config import ReleaseConfig
 from releasing.forges import Forge
+from tests.support import FIXTURES
 
 FORGE = Forge(
     "github",
@@ -437,3 +445,236 @@ def test_the_report_names_the_remote_it_asked(
 
     assert "ls-remote --tags upstream refs/tags/v1.0.0" in asked
     assert details(report)["tag pushed"] == "v1.0.0 is not on upstream"
+
+
+PACKAGE = "foundata/identity_from_directory"
+P2_URL = f"https://repo.packagist.org/p2/{PACKAGE}.json"
+TAGGED = "2aba9008ce08b4a2b78edbc7268bb44f526ce847"
+
+
+def composer_project(root: Path, version: str) -> ReleaseConfig:
+    (root / "README.md").write_text("# Plugin\n", encoding="utf-8")
+    (root / "composer.json").write_text(
+        json.dumps({"name": PACKAGE, "version": f"v{version}"}), encoding="utf-8"
+    )
+    (root / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## [Unreleased]\n\n- Nothing worth mentioning right now.\n\n\n"
+        f"## [{version}] - 2024-05-13\n\n- All functionality.\n\n\n"
+        f"[unreleased]: https://github.com/foundata/example/compare/v{version}...HEAD\n"
+        f"[{version}]: https://github.com/foundata/example/releases/tag/v{version}\n",
+        encoding="utf-8",
+    )
+    return ReleaseConfig(
+        root=root,
+        source=root / "releasing.toml",
+        repository="foundata/example",
+        index="packagist",
+        ecosystem="composer",
+        version_files=("composer.json",),
+    )
+
+
+def packagist_answers(
+    monkeypatch: pytest.MonkeyPatch, *answers: int | None
+) -> tuple[list[str], list[float]]:
+    """Serve the recorded Packagist metadata, or an HTTP error for an int.
+
+    The last answer repeats. The forge always reports the release.
+    """
+    document = (FIXTURES / "packagist" / "identity_from_directory.json").read_bytes()
+    queue = list(answers)
+    requests: list[str] = []
+    waits: list[float] = []
+
+    def urlopen(request: Any, timeout: float = 0) -> Any:
+        requests.append(request.full_url)
+        assert request.full_url == P2_URL
+        answer = queue.pop(0) if len(queue) > 1 else queue[0]
+        if answer is not None:
+            raise urllib.error.HTTPError(
+                request.full_url, answer, "reason", Message(), io.BytesIO(b"{}")
+            )
+        return Recorded(document)
+
+    def composer_name(root: Path, revision: str) -> str:
+        assert revision == TAGGED
+        return PACKAGE
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(verify, "sleep", waits.append)
+    monkeypatch.setattr(verify, "composer_name", composer_name)
+    monkeypatch.setattr(forge_api, "release_exists", lambda forge, tag: True)
+    return requests, waits
+
+
+class Recorded(io.BytesIO):
+    status = 200
+
+    @override
+    def __enter__(self) -> "Recorded":
+        return self
+
+    @override
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+
+def tagged(version: str, revision: str = TAGGED) -> tagging.TagState:
+    return tag_state(
+        tag=f"v{version}",
+        revision=revision,
+        annotated=True,
+        message=f"version {version}",
+        remote_revision="t" * 40,
+    )
+
+
+def test_packagist_listing_the_tagged_commit_completes_the_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = composer_project(tmp_path, "2.2.1")
+    arrange(monkeypatch, tagged("2.2.1"), release_exists=True)
+    requests, waits = packagist_answers(monkeypatch, None)
+
+    report = status.collect(tmp_path, config, FORGE, "2.2.1")
+
+    assert states(report)["index"] == status.OK
+    assert details(report)["index"] == (
+        f"packagist lists {PACKAGE} v2.2.1 at {TAGGED[:12]}"
+    )
+    assert report.complete
+    assert (requests, waits) == ([P2_URL], [])
+
+
+def test_packagist_listing_another_commit_needs_attention(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = composer_project(tmp_path, "2.2.1")
+    arrange(monkeypatch, tagged("2.2.1"))
+    packagist_answers(monkeypatch, None)
+    monkeypatch.setattr(verify, "composer_name", lambda root, revision: PACKAGE)
+    monkeypatch.setattr(
+        tagging, "state", lambda *args, **kwargs: tagged("2.2.1", "c" * 40)
+    )
+
+    report = status.collect(tmp_path, config, FORGE, "2.2.1")
+
+    assert states(report)["index"] == status.PROBLEM
+    assert details(report)["index"] == (
+        f"packagist lists v2.2.1 at {TAGGED[:12]}, tag names cccccccccccc"
+    )
+    assert [step.name for step in report.broken] == ["index"]
+
+
+@pytest.mark.parametrize("wait", [True, False])
+def test_a_version_packagist_does_not_list_yet_is_pending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wait: bool
+) -> None:
+    config = composer_project(tmp_path, "2.3.0")
+    arrange(monkeypatch, tagged("2.3.0"))
+    requests, waits = packagist_answers(monkeypatch, None)
+
+    report = status.collect(tmp_path, config, FORGE, "2.3.0", wait_for_forge=wait)
+
+    assert states(report)["index"] == status.PENDING
+    checks = " after 4 checks" if wait else ""
+    assert details(report)["index"] == (
+        f"packagist does not list {PACKAGE} 2.3.0{checks}"
+    )
+    assert len(requests) == (4 if wait else 1)
+    assert waits == ([5.0] * 3 if wait else [])
+    assert report.broken == ()
+
+
+def test_packagist_is_not_waited_for_in_the_middle_of_a_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = composer_project(tmp_path, "2.3.0")
+    arrange(monkeypatch, tagged("2.3.0"))
+    requests, waits = packagist_answers(monkeypatch, None)
+    monkeypatch.setattr(processes, "git", lambda *args, **kwargs: "")
+
+    report = status.collect(tmp_path, config, FORGE, "2.3.0")
+
+    assert states(report)["tag pushed"] == status.PENDING
+    assert states(report)["index"] == status.PENDING
+    assert (len(requests), waits) == (1, [])
+
+
+@pytest.mark.parametrize(
+    "answer, state, detail",
+    [
+        (404, status.PENDING, f"packagist knows no package {PACKAGE}"),
+        (500, status.UNKNOWN, f"{P2_URL}: HTTP 500 reason"),
+    ],
+)
+def test_packagist_failures_are_reported_without_waiting(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: int,
+    state: str,
+    detail: str,
+) -> None:
+    config = composer_project(tmp_path, "2.2.1")
+    arrange(monkeypatch, tagged("2.2.1"))
+    requests, waits = packagist_answers(monkeypatch, answer)
+
+    report = status.collect(tmp_path, config, FORGE, "2.2.1")
+
+    assert states(report)["index"] == state
+    assert details(report)["index"] == detail
+    assert (len(requests), waits) == (1, [])
+
+
+def test_without_a_tag_there_is_nothing_to_compare_packagist_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = composer_project(tmp_path, "2.2.1")
+    arrange(monkeypatch, tag_state(tag="v2.2.1"))
+    requests, _ = packagist_answers(monkeypatch, None)
+
+    report = status.collect(tmp_path, config, FORGE, "2.2.1")
+
+    assert states(report)["index"] == status.PENDING
+    assert details(report)["index"] == "no tag to compare packagist with"
+    assert requests == []
+
+
+def test_a_tag_without_a_package_name_needs_attention(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = composer_project(tmp_path, "2.2.1")
+    arrange(monkeypatch, tagged("2.2.1"))
+    requests, _ = packagist_answers(monkeypatch, None)
+
+    def unreadable(root: Path, revision: str) -> str:
+        raise verify.VerificationError("composer.json at 2aba9008ce08 is not valid")
+
+    monkeypatch.setattr(verify, "composer_name", unreadable)
+
+    report = status.collect(tmp_path, config, FORGE, "2.2.1")
+
+    assert states(report)["index"] == status.PROBLEM
+    assert requests == []
+
+
+def test_packagist_ignores_the_manifest_for_the_index_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Packagist read the repository; the manifest's revision has its own row.
+    config = composer_project(tmp_path, "2.2.1")
+    arrange(monkeypatch, tagged("2.2.1"))
+    packagist_answers(monkeypatch, None)
+    manifest = replace(
+        MANIFEST,
+        version="2.2.1",
+        source_revision=TAGGED,
+        artifacts=(
+            ManifestEntry("identity_from_directory-v2.2.1.tar.gz", "b" * 64, 1),
+        ),
+    )
+
+    report = status.collect(tmp_path, config, FORGE, "2.2.1", manifest=manifest)
+
+    assert states(report)["artifact revision"] == status.OK
+    assert states(report)["index"] == status.OK
