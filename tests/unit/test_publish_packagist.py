@@ -190,6 +190,23 @@ def test_a_refusal_explains_itself_and_never_shows_the_token(
     assert stream.getvalue() == f"» POST {API} → {status}\n"
 
 
+@pytest.mark.parametrize("status", [200, 403])
+def test_a_token_across_the_length_limit_of_the_reason_is_redacted(
+    token_file: Path, packagist: FakePackagist, status: int
+) -> None:
+    # The reason is cut at 300 characters; a cut through the quoted token
+    # must not leave its first characters behind.
+    padding = "x" * (300 - len("Invalid credentials ") - 6)
+    packagist.status = status
+    packagist.body = {
+        "status": "error",
+        "message": f"Invalid credentials {padding}{TOKEN}",
+    }
+    with pytest.raises(publish.PublishError) as refused:
+        publish.execute(PLAN, environ=environ(token_file))
+    assert TOKEN[:6] not in exposed(refused.value)
+
+
 def test_a_lost_answer_says_that_sending_again_is_harmless(
     token_file: Path, packagist: FakePackagist
 ) -> None:

@@ -274,7 +274,7 @@ def _notify_packagist(
         or not isinstance(answer, dict)
         or answer.get("status") != "success"
     ):
-        reason = _redact(_message(answer), credential)
+        reason = _message(answer, credential)
         raise PublishError(
             f"{PACKAGIST_API}: Packagist did not confirm the update "
             f"(HTTP {status}){reason}"
@@ -317,14 +317,19 @@ def _packagist_reason(error: urllib.error.HTTPError, credential: str) -> str:
         document = json.loads(error.read(64 * 1024).decode("utf-8"))
     except (OSError, ValueError):
         return ""
-    return _redact(_message(document), credential)
+    return _message(document, credential)
 
 
-def _message(document: object) -> str:
-    """Packagist's own short explanation, prefixed for appending to a message."""
+def _message(document: object, credential: str) -> str:
+    """Packagist's own short explanation, prefixed for appending to a message.
+
+    The credential is redacted before the text is shortened: a cut through
+    the token would leave a part of it that no longer matches.
+    """
     if not isinstance(document, dict) or not isinstance(document.get("message"), str):
         return ""
-    text = " ".join(str(document["message"]).split())[:_MAX_REASON_CHARS]
+    text = _redact(" ".join(str(document["message"]).split()), credential)
+    text = text[:_MAX_REASON_CHARS]
     return f": {text}" if text else ""
 
 
