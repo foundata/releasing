@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: foundata GmbH <https://foundata.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import hashlib
 import io
 import json
 import os
@@ -179,6 +180,12 @@ def manifest(directory: Path, revision: str) -> Path:
     return path
 
 
+def attach_manifest(services: dict[str, Any], path: Path) -> None:
+    """Attach the manifest beside the archive, as forge release-create does."""
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    services["assets"].append({"name": "artifacts.json", "digest": f"sha256:{digest}"})
+
+
 def token_file(directory: Path) -> Path:
     path = directory / "packagist.token"
     path.write_bytes(f"maintainer:{TOKEN}\n".encode())
@@ -282,9 +289,11 @@ def test_verify_compares_packagist_with_the_pushed_tag(
 ) -> None:
     revision = head(plugin)
     services["p2"] = listing(revision)
-    arguments = (
-        [str(manifest(tmp_path, revision))] if with_manifest else ["--version", "2.2.1"]
-    )
+    arguments = ["--version", "2.2.1"]
+    if with_manifest:
+        path = manifest(tmp_path, revision)
+        attach_manifest(services, path)
+        arguments = [str(path)]
 
     assert cli.main(["verify", *arguments, "--project", str(plugin)]) == 0
 
@@ -345,6 +354,41 @@ def test_verify_fails_when_the_forge_release_carries_other_files(
     )
     assert f"  {problem}\n" in error
     assert LATEST not in [request.full_url for request in services["requests"]]
+
+
+@pytest.mark.parametrize("attached", ["missing", "altered", "undigested"])
+@pytest.mark.parametrize("command", ["verify", "status"])
+def test_the_attached_manifest_is_checked_like_its_files(
+    plugin: Path,
+    tmp_path: Path,
+    services: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    attached: str,
+    command: str,
+) -> None:
+    monkeypatch.setattr(status, "sleep", lambda seconds: None)
+    revision = head(plugin)
+    services["p2"] = listing(revision)
+    path = manifest(tmp_path, revision)
+    if attached != "missing":
+        digest = "sha256:" + "e" * 64 if attached == "altered" else None
+        services["assets"].append({"name": "artifacts.json", "digest": digest})
+    arguments = (
+        ["verify", str(path)]
+        if command == "verify"
+        else ["status", "2.2.1", "--manifest", str(path)]
+    )
+
+    assert cli.main([*arguments, "--project", str(plugin)]) == 1
+
+    output = capsys.readouterr()
+    problem = {
+        "missing": "artifacts.json: not attached",
+        "altered": "artifacts.json: attached digest differs from the validated file",
+        "undigested": "artifacts.json: the forge reports no SHA-256",
+    }[attached]
+    assert problem in output.err + output.out
 
 
 def test_verify_fails_when_packagist_lists_another_commit(
@@ -418,6 +462,7 @@ def test_every_request_names_the_declared_contact(
     revision = git(plugin, "rev-parse", "v2.2.1^{commit}").strip()
     services["p2"] = listing(revision)
     path = manifest(tmp_path, revision)
+    attach_manifest(services, path)
     project = ["--project", str(plugin)]
 
     assert cli.main(["publish", str(path), *project]) == 0

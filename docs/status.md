@@ -63,7 +63,8 @@ ok       index              packagist lists foundata/identity_from_directory v2.
 ```
 
 For a `composer` package with `--manifest`, the forge release row also compares
-the files attached to the release with the manifest, as
+the files attached to the release with the manifest and the manifest file
+itself, as
 [`release verify`](./verify.md#packagist) does, since the forge release is
 where the archive is served. A missing, altered or unexpected file is a
 `problem`; a release that does not exist yet stays `pending`.

@@ -974,7 +974,12 @@ def _verify_packagist(
         )
     verify.check_packagist(loaded.root, revision, found, contact=loaded.contact)
     if manifest is not None:
-        verify.check_forge_assets(forge, tag_name, manifest)
+        verify.check_forge_assets(
+            forge,
+            tag_name,
+            manifest,
+            manifest_sha256=artifacts.sha256_file(cast(Path, args.manifest)),
+        )
     return found
 
 
@@ -995,6 +1000,11 @@ def _run_status(args: argparse.Namespace) -> int:
             remote=_remote(args, loaded),
             offline=args.offline,
             wait_for_forge=not args.no_wait,
+            manifest_sha256=(
+                None
+                if args.manifest is None
+                else artifacts.sha256_file(cast(Path, args.manifest))
+            ),
         )
     except _RELEASE_ERRORS as exc:
         reporting.error(str(exc))

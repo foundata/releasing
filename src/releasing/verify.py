@@ -143,16 +143,20 @@ def check_packagist(
     return listed
 
 
-def check_forge_assets(forge: Forge, tag: str, manifest: Manifest) -> None:
+def check_forge_assets(
+    forge: Forge, tag: str, manifest: Manifest, *, manifest_sha256: str | None = None
+) -> None:
     """Verify that the forge release for ``tag`` carries exactly the manifest's files.
 
     For a Composer package the forge release is the only place that serves
-    the built archive, so it takes the place of an index's file list.
+    the built archive, so it takes the place of an index's file list. With
+    ``manifest_sha256``, the digest of the manifest file itself, the release
+    must carry that file too.
     """
     attached = forge_assets(forge, tag)
     if attached is None:
         raise VerificationError(f"{forge.name} has no release for {tag}")
-    problems = compare_forge_assets(manifest, attached)
+    problems = compare_forge_assets(manifest, attached, manifest_sha256=manifest_sha256)
     if problems:
         raise VerificationError(
             f"the {forge.name} release {tag} carries other files than were "
@@ -225,22 +229,31 @@ def forge_assets(forge: Forge, tag: str) -> list[IndexFile] | None:
     return [IndexFile(asset.name, asset.sha256) for asset in assets]
 
 
-def compare_forge_assets(manifest: Manifest, attached: list[IndexFile]) -> list[str]:
+def compare_forge_assets(
+    manifest: Manifest,
+    attached: list[IndexFile],
+    *,
+    manifest_sha256: str | None = None,
+) -> list[str]:
     """Every manifest file the release lacks or carries with another digest.
 
-    The manifest itself is attached beside its files and is not compared; any
-    other file the manifest does not name is reported.
+    The manifest itself is attached beside its files. With ``manifest_sha256``
+    it is compared like them; without, it is only allowed. Any other file the
+    manifest does not name is reported.
     """
     carried = {item.filename: item.sha256 for item in attached}
+    expected = [(entry.filename, entry.sha256) for entry in manifest.artifacts]
+    if manifest_sha256 is not None:
+        expected.append((MANIFEST, manifest_sha256))
     problems = []
-    for entry in manifest.artifacts:
-        if entry.filename not in carried:
-            problems.append(f"{entry.filename}: not attached")
-        elif not carried[entry.filename]:
-            problems.append(f"{entry.filename}: the forge reports no SHA-256")
-        elif carried[entry.filename] != entry.sha256:
+    for filename, digest in expected:
+        if filename not in carried:
+            problems.append(f"{filename}: not attached")
+        elif not carried[filename]:
+            problems.append(f"{filename}: the forge reports no SHA-256")
+        elif carried[filename] != digest:
             problems.append(
-                f"{entry.filename}: attached digest differs from the validated file"
+                f"{filename}: attached digest differs from the validated file"
             )
     listed = {entry.filename for entry in manifest.artifacts} | {MANIFEST}
     for filename in sorted(set(carried) - listed):

@@ -56,8 +56,9 @@ and the project adheres to
   before using it, checks that a listed `X.sha256` states the digest of the
   listed file `X`, by its plain file name.
 - `release verify` with a manifest and `release status --manifest` compare the
-  files attached to a Composer package's forge release with the manifest,
-  digest by digest, since the forge release is where the archive is served.
+  files attached to a Composer package's forge release with the manifest and
+  the manifest file itself, digest by digest, since the forge release is where
+  the archive is served.
 - A Composer package's forge release carries its archive, the checksum and
   the manifest: `release forge release-create` passes all of them to one
   `gh release create` call, which keeps the release a draft until every file

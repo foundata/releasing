@@ -105,9 +105,9 @@ version, and without either, the version sites do. `--distribution` and
 With a manifest, the forge release has to carry the files it records, because
 the forge release is what serves the archive
 [`release build`](./build.md#composer-archives) made. Every file the manifest
-names must be attached with the same SHA-256, which GitHub reports per asset,
-and no other file may be attached beside them and the manifest itself. This
-runs after the Packagist check and before the latest-release check:
+names, and the manifest file itself, must be attached with the same SHA-256,
+which GitHub reports per asset, and no other file may be attached beside them.
+This runs after the Packagist check and before the latest-release check:
 
 ```text
 » GET https://api.github.com/repos/OWNER/NAME/releases/tags/v2.3.0 → 200

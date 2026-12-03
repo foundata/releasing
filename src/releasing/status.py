@@ -73,6 +73,7 @@ def collect(
     remote: str = processes.DEFAULT_REMOTE,
     offline: bool = False,
     wait_for_forge: bool = True,
+    manifest_sha256: str | None = None,
 ) -> Status:
     """Gather what is true of ``version_string`` locally, on the index and the forge.
 
@@ -80,7 +81,8 @@ def collect(
     ``wait_for_forge`` is true. A version Packagist does not list yet is
     retried under the same condition, judged by the steps before it. For a
     Composer package the forge release serves the built archive, so with a
-    manifest its files are compared with the manifest too.
+    manifest its files are compared with the manifest too, and with
+    ``manifest_sha256`` the attached manifest with that digest.
     """
     tag = config.tag(version_string)
     steps = [_changelog_step(root, config, forge, version_string)]
@@ -140,6 +142,7 @@ def collect(
             tag,
             retries=_retries(steps, wait=wait_for_forge),
             manifest=manifest if config.ecosystem == "composer" else None,
+            manifest_sha256=manifest_sha256,
         )
     )
     return Status(version_string, tag, tuple(steps))
@@ -329,7 +332,12 @@ def _packagist_step(
 
 
 def _forge_step(
-    forge: Forge, tag: str, *, retries: int, manifest: Manifest | None = None
+    forge: Forge,
+    tag: str,
+    *,
+    retries: int,
+    manifest: Manifest | None = None,
+    manifest_sha256: str | None = None,
 ) -> Step:
     for attempt in range(retries + 1):
         if attempt:
@@ -339,7 +347,7 @@ def _forge_step(
             )
             sleep(_RETRY_DELAY)
         try:
-            found = _forge_release(forge, tag, manifest)
+            found = _forge_release(forge, tag, manifest, manifest_sha256)
         except (forge_api.ForgeError, verify.VerificationError) as exc:
             return Step("forge release", UNKNOWN, str(exc))
         if found is not None:
@@ -352,7 +360,12 @@ def _forge_step(
     return Step("forge release", PENDING, detail)
 
 
-def _forge_release(forge: Forge, tag: str, manifest: Manifest | None) -> Step | None:
+def _forge_release(
+    forge: Forge,
+    tag: str,
+    manifest: Manifest | None,
+    manifest_sha256: str | None = None,
+) -> Step | None:
     """The step for the release the forge has for ``tag``; None while it has none.
 
     With a manifest, the release must carry exactly its files, because it is
@@ -365,7 +378,9 @@ def _forge_release(forge: Forge, tag: str, manifest: Manifest | None) -> Step | 
     attached = verify.forge_assets(forge, tag)
     if attached is None:
         return None
-    problems = verify.compare_forge_assets(manifest, attached)
+    problems = verify.compare_forge_assets(
+        manifest, attached, manifest_sha256=manifest_sha256
+    )
     if problems:
         return Step("forge release", PROBLEM, "; ".join(problems))
     return Step(

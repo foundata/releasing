@@ -138,9 +138,9 @@ every file and publishes the release only then, so it never appears with a
 file missing. See [The forge's release entry](./forge-release.md).
 
 Step 7 checks that the remote holds the tag, that Packagist lists the version
-at the commit the tag names, that the forge release carries exactly the files
-the manifest records with the same SHA-256, and that the forge reports the tag
-as its latest release. See
+at the commit the tag names, that the forge release carries exactly the
+manifest and the files it records with the same SHA-256, and that the forge
+reports the tag as its latest release. See
 [Verifying a published release](./verify.md#packagist).
 
 ## The archive<a id="the-archive"></a>
