@@ -225,3 +225,56 @@ def test_a_forge_without_a_tool_is_asked_anonymously(
     assert forge_api.latest_release_tag(bare) == "v1.0.0"
     assert calls == []
     assert seen[0].full_url == "https://a/repos/foundata/example/releases/latest"
+
+
+def test_release_assets_are_the_attached_files_with_their_stated_digests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = https(
+        monkeypatch,
+        {
+            "tag_name": "v2.3.0",
+            "assets": [
+                {"name": "a.tar.gz", "digest": "sha256:" + "AB" * 32},
+                # GitHub states null for a file uploaded before it began to.
+                {"name": "a.tar.gz.sha256", "digest": None},
+                {"name": "notes.txt", "digest": "md5:" + "0" * 32},
+            ],
+        },
+    )
+
+    assert forge_api.release_assets(FORGE, "v2.3.0") == [
+        forge_api.ReleaseAsset("a.tar.gz", "ab" * 32),
+        forge_api.ReleaseAsset("a.tar.gz.sha256", ""),
+        forge_api.ReleaseAsset("notes.txt", ""),
+    ]
+    assert [request.full_url for request in seen] == [
+        "https://api.github.com/repos/foundata/example/releases/tags/v2.3.0"
+    ]
+
+
+def test_release_assets_of_a_missing_release_are_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    https(monkeypatch, None, status=404)
+    assert forge_api.release_assets(FORGE, "v2.3.0") is None
+
+
+@pytest.mark.parametrize(
+    "document, error",
+    [
+        ({"tag_name": "v2.3.0"}, "the release lists no assets"),
+        ([], "the release lists no assets"),
+        ({"assets": [{"digest": None}]}, "an asset has no name"),
+        ({"assets": ["a.tar.gz"]}, "an asset has no name"),
+    ],
+)
+def test_a_release_document_without_a_usable_asset_list_is_a_forge_error(
+    monkeypatch: pytest.MonkeyPatch, document: object, error: str
+) -> None:
+    https(monkeypatch, document)
+    with pytest.raises(forge_api.ForgeError, match=error) as failure:
+        forge_api.release_assets(FORGE, "v2.3.0")
+    assert str(failure.value).startswith(
+        "https://api.github.com/repos/foundata/example/releases/tags/v2.3.0: "
+    )

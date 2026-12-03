@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The small read-only part of a forge API the release steps need.
 
-Two questions only: does a release exist for this tag, and which tag does the
-forge report as the latest release. Anything that creates a release stays with
-the forge's own command-line tool.
+Three questions only: does a release exist for this tag, which files does it
+carry, and which tag does the forge report as the latest release. Anything that
+creates a release stays with the forge's own command-line tool.
 
 A forge meters anonymous requests per address, and an office shares one, so a
 release should not have to ask anonymously when the person running it is
@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass
 from typing import Any
 
 from releasing import fetch, reporting
@@ -28,15 +29,53 @@ from releasing.forges import Forge
 # installed but cannot answer, which is different from a failed request.
 _NOT_LOGGED_IN = 4
 _TOOL_STATUS = re.compile(r"\(HTTP (\d{3})\)")
+# How GitHub states a release asset's digest.
+_GITHUB_DIGEST = re.compile(r"sha256:([0-9a-fA-F]{64})")
 
 
 class ForgeError(RuntimeError):
     """The forge could not be reached or answered unexpectedly."""
 
 
+@dataclass(frozen=True)
+class ReleaseAsset:
+    """One file attached to a forge release, and the SHA-256 the forge states.
+
+    ``sha256`` is empty for a file the forge states no SHA-256 for.
+    """
+
+    name: str
+    sha256: str
+
+
 def release_exists(forge: Forge, tag: str) -> bool:
     """Whether the forge has a release for ``tag``."""
     return _request(forge, forge.release_by_tag_path(tag)) is not None
+
+
+def release_assets(forge: Forge, tag: str) -> list[ReleaseAsset] | None:
+    """The files attached to the release for ``tag``, or None when there is none.
+
+    GitHub states each file's digest as ``sha256:HEX``, and null for a file it
+    has none for, such as one uploaded before it began to; such a file comes
+    back with an empty ``sha256``.
+    """
+    document = _request(forge, forge.release_by_tag_path(tag))
+    if document is None:
+        return None
+    url = forge.release_by_tag_url(tag)
+    assets = document.get("assets") if isinstance(document, dict) else None
+    if not isinstance(assets, list):
+        raise ForgeError(f"{url}: the release lists no assets")
+    found = []
+    for asset in assets:
+        name = asset.get("name") if isinstance(asset, dict) else None
+        if not isinstance(name, str) or not name:
+            raise ForgeError(f"{url}: an asset has no name")
+        digest = asset.get("digest")
+        stated = _GITHUB_DIGEST.fullmatch(digest) if isinstance(digest, str) else None
+        found.append(ReleaseAsset(name, "" if stated is None else stated[1].lower()))
+    return found
 
 
 def latest_release_tag(forge: Forge) -> str | None:

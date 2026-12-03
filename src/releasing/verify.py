@@ -35,8 +35,6 @@ PACKAGIST_METADATA = "https://repo.packagist.org/p2/{name}.json"
 PACKAGIST_RETRIES = 6
 PACKAGIST_RETRY_DELAY = 10.0
 _PACKAGIST_SUBMIT = "https://packagist.org/packages/submit"
-# How GitHub states a release asset's digest.
-_GITHUB_DIGEST = re.compile(r"sha256:([0-9a-fA-F]{64})")
 # Composer 2 metadata lists each version as the change from the one before it.
 _MINIFIED = "composer/2.0"
 _UNSET = "__unset"
@@ -208,28 +206,12 @@ def galaxy_files(name: str, version: str) -> list[IndexFile]:
 def forge_assets(forge: Forge, tag: str) -> list[IndexFile] | None:
     """The files attached to the forge release for ``tag``, or None without one.
 
-    GitHub states each file's digest as ``sha256:HEX``, and null for a file it
-    has none for, such as one uploaded before it began to; such a file comes
-    back with an empty ``sha256``.
+    A file the forge states no SHA-256 for comes back with an empty ``sha256``.
     """
-    # forge_api owns how the forge is asked, with which login; it has no
-    # question for the assets yet, so the release document is fetched here.
-    document = forge_api._request(forge, forge.release_by_tag_path(tag))
-    if document is None:
+    assets = forge_api.release_assets(forge, tag)
+    if assets is None:
         return None
-    url = forge.release_by_tag_url(tag)
-    assets = document.get("assets") if isinstance(document, dict) else None
-    if not isinstance(assets, list):
-        raise VerificationError(f"{url}: the release lists no assets")
-    files = []
-    for asset in assets:
-        name = asset.get("name") if isinstance(asset, dict) else None
-        if not isinstance(name, str) or not name:
-            raise VerificationError(f"{url}: an asset has no name")
-        digest = asset.get("digest")
-        found = _GITHUB_DIGEST.fullmatch(digest) if isinstance(digest, str) else None
-        files.append(IndexFile(name, "" if found is None else found[1].lower()))
-    return files
+    return [IndexFile(asset.name, asset.sha256) for asset in assets]
 
 
 def compare_forge_assets(manifest: Manifest, attached: list[IndexFile]) -> list[str]:

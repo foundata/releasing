@@ -307,11 +307,12 @@ def test_a_missing_release_has_no_assets_and_a_broken_one_is_an_error(
     assert verify.forge_assets(FORGE, "v2.3.0") is None
     with pytest.raises(verify.VerificationError, match="github has no release"):
         verify.check_forge_assets(FORGE, "v2.3.0", COMPOSER)
+    # forge_api reads the release document, so a broken one is the forge's.
     answer(monkeypatch, {"tag_name": "v2.3.0"})
-    with pytest.raises(verify.VerificationError, match="lists no assets"):
+    with pytest.raises(forge_api.ForgeError, match="lists no assets"):
         verify.forge_assets(FORGE, "v2.3.0")
     answer(monkeypatch, release({"digest": None}))
-    with pytest.raises(verify.VerificationError, match="an asset has no name"):
+    with pytest.raises(forge_api.ForgeError, match="an asset has no name"):
         verify.forge_assets(FORGE, "v2.3.0")
 
 
