@@ -10,13 +10,21 @@ shell constant such as ``readonly VERSION='1.2.3'``, the key follows
 ``typeset`` may carry the options ``-r``, ``-x`` and ``-g``. ``local`` does not
 count: a function's variable is not the file's version.
 
+In a ``.json`` file, a quoted ``"version"`` key of the top-level object, as in
+Composer's ``"version": "v2.2.1",``, is a site too. Only this form lets the
+value start with ``v``: the version compared is the one after it, and a bump
+keeps it. The same key nested deeper, as in a package entry or an ``"extra"``
+block, is not a site.
+
 Each declared file must contain exactly one site, so a file whose spelling
 drifted is an error rather than a silent skip. A declaration counts only in a
 file without a plain site, one with no such word before the key; beside a
-plain site it is ignored and cannot make the file ambiguous. Nothing here runs
-Git or another program; the command layer adds the tag and working-tree facts.
+plain site it is ignored and cannot make the file ambiguous. A JSON key counts
+only in a file with neither. Nothing here runs Git or another program; the
+command layer adds the tag and working-tree facts.
 """
 
+import json
 import re
 import tomllib
 from collections.abc import Sequence
@@ -34,6 +42,12 @@ _SITE = re.compile(
     r'(?:"productVersion"|__version__|VERSION|version)[ \t]*[:=][ \t]*)'
     r"(?P<quote>[\"']?)(?P<version>" + VERSION.pattern + r")(?P=quote)"
     r"(?P<suffix>,?[ \t]*)$"
+)
+# A quoted "version" key, a site only at the top level of a JSON file such as
+# composer.json (see _json_sites). Composer accepts a leading v in the value,
+# so only here may one stand before the version.
+_JSON_SITE = re.compile(
+    r'^[ \t]*"version"[ \t]*:[ \t]*"v?(?P<version>' + VERSION.pattern + r')",?[ \t]*$'
 )
 
 
@@ -64,19 +78,28 @@ def is_version(value: str) -> bool:
 def find_sites(root: Path, config: ReleaseConfig) -> list[Site]:
     """Locate the single version site in every declared file.
 
-    A shell declaration is a site only in a file without a plain one. Raise
-    VersionError naming every file with no site or more than one.
+    A shell declaration is a site only in a file without a plain one, and the
+    top-level ``"version"`` key of a ``.json`` file only in a file with
+    neither. Raise VersionError naming every file with no site or more than
+    one, or whose JSON cannot say which key is the top-level one.
     """
     sites: list[Site] = []
     problems: list[str] = []
     for file in config.version_files:
+        text = _read(root / file)
         plain: list[Site] = []
         declared: list[Site] = []
-        for number, line in enumerate(_lines(root / file), start=1):
+        for number, line in enumerate(text.splitlines(), start=1):
             if (match := _SITE.match(line)) is not None:
                 found = declared if match["declaration"] else plain
                 found.append(Site(file, number, match["version"]))
         matches = plain or declared
+        if not matches and Path(file).suffix == ".json":
+            try:
+                matches = _json_sites(file, text)
+            except VersionError as exc:
+                problems.append(str(exc))
+                continue
         if len(matches) != 1:
             problems.append(
                 f"{file}: expected exactly one version line, found {len(matches)}"
@@ -185,10 +208,10 @@ def bump(
     """Rewrite every site and every lockstep pin to ``new_version``; return the edits.
 
     The current version is taken from the sites, which must agree. Files are
-    written only after every edit has been computed. Declaration words,
-    quoting, spacing, line endings and trailing commas are preserved. The
-    changelog and lockfile are not touched. ``dry_run`` computes the same edits
-    and writes nothing.
+    written only after every edit has been computed. Only the version itself
+    is replaced, so declaration words, quoting, a ``v`` before it, spacing,
+    line endings and trailing commas are preserved. The changelog and lockfile
+    are not touched. ``dry_run`` computes the same edits and writes nothing.
     """
     if not is_version(new_version):
         raise VersionError(f"not a version: {new_version!r}")
@@ -206,17 +229,11 @@ def bump(
     for site in find_sites(root, config):
         lines = current(site.file).splitlines(keepends=True)
         line = lines[site.line - 1]
-        ending = line[len(line.rstrip("\r\n")) :]
-        match = _SITE.match(line.rstrip("\r\n"))
+        content = line.rstrip("\r\n")
+        match = _SITE.match(content) or _JSON_SITE.match(content)
         assert match is not None
-        lines[site.line - 1] = (
-            match["prefix"]
-            + match["quote"]
-            + new_version
-            + match["quote"]
-            + match["suffix"]
-            + ending
-        )
+        start, end = match.span("version")
+        lines[site.line - 1] = line[:start] + new_version + line[end:]
         after[site.file] = "".join(lines)
     for pin in config.dependency_pins:
         pattern = _pin_pattern(pin)
@@ -265,5 +282,66 @@ def _read(path: Path) -> str:
         raise VersionError(f"cannot read {path}: {exc}") from exc
 
 
-def _lines(path: Path) -> list[str]:
-    return _read(path).splitlines()
+def _json_sites(file: str, text: str) -> list[Site]:
+    """The quoted ``"version"`` lines of a JSON text that its top-level object holds.
+
+    A line alone cannot tell that key from one nested in a package entry or an
+    ``"extra"`` block, whatever the indentation. So the text must parse as
+    JSON, and the nesting depth where a line starts decides. A top-level object
+    that states the key twice is refused rather than one of them picked, even
+    when the second shares a line with other keys.
+    """
+    candidates = [
+        (number, match["version"])
+        for number, line in enumerate(text.splitlines(), start=1)
+        if (match := _JSON_SITE.match(line)) is not None
+    ]
+    if not candidates:
+        return []
+    try:
+        # Each object becomes a tuple of its pairs: a repeated key stays
+        # visible, and the top level reads apart from an array.
+        data = json.loads(text, object_pairs_hook=tuple)
+    except ValueError as exc:
+        raise VersionError(f"cannot read {file}: {exc}") from exc
+    keys = sum(key == "version" for key, _ in data) if isinstance(data, tuple) else 0
+    if keys > 1:
+        raise VersionError(
+            f'{file}: the top-level object states "version" {keys} times'
+        )
+    if not keys:
+        return []
+    depths = _json_depths(text)
+    return [
+        Site(file, number, version)
+        for number, version in candidates
+        if depths[number - 1] == 1
+    ]
+
+
+def _json_depths(text: str) -> list[int]:
+    """How many objects and arrays are open where each line of valid JSON starts.
+
+    Lines break where ``str.splitlines`` breaks them, as for the site's line
+    number, even at a U+2028 that JSON allows inside a string.
+    """
+    depths: list[int] = []
+    depth = 0
+    in_string = escaped = False
+    for line in text.splitlines():
+        depths.append(depth)
+        for char in line:
+            if escaped:
+                escaped = False
+            elif in_string:
+                if char == "\\":
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+            elif char == '"':
+                in_string = True
+            elif char in "{[":
+                depth += 1
+            elif char in "}]":
+                depth -= 1
+    return depths

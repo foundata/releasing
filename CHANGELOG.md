@@ -14,7 +14,16 @@ and the project adheres to
 
 ## [Unreleased]
 
-- Nothing worth mentioning right now.
+### Added
+
+- `release version check` and `release version bump` recognize the quoted
+  `"version"` key of a JSON file's top-level object, such as
+  `"version": "v2.2.1",` in Composer's `composer.json`, as a version site. Its
+  value may start with `v`: the tag, the changelog and other sites are compared
+  with the version after it, and a bump keeps the `v`. The key counts only in a
+  `.json` file that parses and has no other site, so every file that had one
+  site keeps exactly that site. A `"version"` nested deeper is not a site, and
+  a top-level object that states it twice fails.
 
 
 ## [7.3.1] - 2026-11-29

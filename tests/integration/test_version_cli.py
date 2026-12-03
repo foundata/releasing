@@ -116,3 +116,36 @@ def test_version_bump_prints_diffs_and_refuses_dirty_sites(repository: Path) -> 
     assert b"latest released section must be [1.4.0]" in result.stderr
     assert release(repository, "changelog", "release", "1.4.0").returncode == 0
     assert captured(release(repository, "version", "check").stdout) == "1.4.0\n"
+
+
+def test_version_commands_keep_the_v_of_a_composer_json(tmp_path: Path) -> None:
+    composer = (
+        '{\n    "name": "foundata/example",\n    "version": "v1.2.3",\n'
+        '    "require": {\n        "php": ">=7.3"\n    }\n}\n'
+    )
+    write_lf(tmp_path / "README.md", "# Example\n")
+    write_lf(tmp_path / "CHANGELOG.md", CHANGELOG)
+    write_lf(tmp_path / "composer.json", composer)
+    write_lf(
+        tmp_path / ".releasing.toml",
+        'repository = "foundata/example"\necosystem = "source-repository"\n'
+        'version-files = ["composer.json"]\n',
+    )
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-q", "-m", "project: establish the example")
+    git(tmp_path, "tag", "-a", "v1.2.3", "-m", "version 1.2.3")
+    result = release(tmp_path, "version", "check", "--expect", "1.2.3")
+    assert (result.returncode, captured(result.stdout)) == (0, "1.2.3\n")
+    result = release(tmp_path, "version", "bump", "1.3.0", "--dry-run")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == b""
+    assert '-    "version": "v1.2.3",\n+    "version": "v1.3.0",\n' in captured(
+        result.stderr
+    )
+    assert git(tmp_path, "status", "--porcelain") == ""
+    result = release(tmp_path, "version", "bump", "1.3.0")
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "composer.json").read_bytes() == composer.replace(
+        "1.2.3", "1.3.0"
+    ).encode()

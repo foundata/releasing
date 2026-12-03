@@ -42,6 +42,34 @@ assignment, is not a site. Neither is `local`, because a function's variable is
 not the file's version, nor `declare` or `typeset` with another option such as
 `-i` or `-a`, which changes what the value means.
 
+In a file whose name ends in `.json`, such as Composer's `composer.json`, the
+quoted key `"version"` of the top-level object is a site too, and its value may
+start with `v`:
+
+```json
+{
+    "name": "foundata/identity_from_directory",
+    "version": "v2.2.1",
+    "require": {
+        "php": "^7.3 || ^8.0"
+    }
+}
+```
+
+The version is what follows the `v`: this site states `2.2.1`, which the tag
+`v2.2.1`, the changelog and every other site are compared with. A bump replaces
+only the version, so `"v2.2.1",` becomes `"v2.3.0",` and a value written without
+the `v` stays without it. No other form takes a `v`; `version = "v1.2.3"` is
+not a site.
+
+The key counts only on a line of its own, and only in the top-level object. The
+file must parse as JSON, and the nesting depth at the start of the line tells
+the top-level key from a `"version"` nested deeper, such as in a package entry
+or in `"extra"`, whatever the indentation; a nested key is never a site. A
+top-level object that states `"version"` twice fails instead of having one
+picked. Like a declaration, the key counts only in a file without another site,
+so a JSON file whose `"productVersion"` line is its site keeps that site.
+
 Accepted versions are `X.Y.Z` with an optional pre-release suffix such as
 `rc1`, `.dev0` or `-rc.1`.
 
@@ -75,11 +103,11 @@ and the command fails saying so.
 ## `release version bump X.Y.Z`<a id="version-bump"></a>
 
 Rewrites every site and raises every lockstep pin's lower bound to the new
-version, keeping declaration words, quoting, spacing, line endings and trailing
-commas as they were, then runs `uv lock` when a `uv.lock` exists so the lockfile
-records the new version. A unified diff of every rewritten file goes to stderr,
-with the rest of the narration. `--dry-run` shows the same diff and writes
-nothing.
+version, keeping declaration words, quoting, a `v` before the version, spacing,
+line endings and trailing commas as they were, then runs `uv lock` when a
+`uv.lock` exists so the lockfile records the new version. A unified diff of
+every rewritten file goes to stderr, with the rest of the narration. `--dry-run`
+shows the same diff and writes nothing.
 
 The bump refuses to run while a version file or pinned file has uncommitted
 changes, because it rewrites them; `--force` overrides that. Other uncommitted

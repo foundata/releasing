@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: foundata GmbH <https://foundata.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import re
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,46 @@ GUI = (
     "[project]\r\nname = 'gui'\r\nversion = '1.2.3'\r\n"
     "dependencies = ['example >= 1.2.3 , <2']\r\n"
 )
+# A top-level version among nested ones, after a string whose brackets between
+# escaped quotes, and whose escaped final backslash, must not move the depth.
+COMPOSER_NESTED = """{
+    "description": "A \\"]\\" or \\"}\\" ends nothing, nor does \\\\",
+    "name": "foundata/example",
+    "version": "v2.2.1",
+    "repositories": [
+        {
+            "type": "package",
+            "package": {
+                "name": "vendor/asset",
+                "version": "1.0.0"
+            }
+        }
+    ],
+    "require": {
+        "php": "^7.3 || ^8.0",
+        "version": "v9.9.9"
+    },
+    "extra": {
+        "version": "v2.2.1"
+    }
+}
+"""
+# Shaped like Composer's vendor/composer/installed.json: every version nested.
+INSTALLED = """{
+    "packages": [
+        {
+            "name": "vendor/one",
+            "version": "v1.0.0",
+            "type": "library"
+        },
+        {
+            "name": "vendor/two",
+            "version": "2.0.0"
+        }
+    ],
+    "dev": true
+}
+"""
 
 
 def project(
@@ -228,6 +269,152 @@ def test_files_without_exactly_one_site_stay_errors(
     ):
         bump(root, load_release_config(root), "2.0.0")
     assert (root / "tool.sh").read_bytes() == content.encode()
+
+
+@pytest.mark.parametrize(
+    ("content", "line"),
+    [
+        (
+            '{\n    "name": "foundata/example",\n    "version": "v2.2.1",\n'
+            '    "type": "roundcube-plugin"\n}\n',
+            3,
+        ),
+        ('{\n    "name": "foundata/example",\n    "version": "2.2.1"\n}\n', 3),
+        ('{\r\n\t"version" : "v2.2.1",\r\n\t"name": "foundata/example"\r\n}\r\n', 2),
+        ('{\n  "description": "One\u2028two",\n  "version": "v2.2.1"\n}\n', 4),
+        (COMPOSER_NESTED, 4),
+    ],
+)
+def test_a_top_level_json_version_is_a_site_that_bumps_in_place(
+    tmp_path: Path, content: str, line: int
+) -> None:
+    root = project(
+        tmp_path, 'version-files = ["composer.json"]\n', {"composer.json": content}
+    )
+    config = load_release_config(root)
+    assert find_sites(root, config) == [Site("composer.json", line, "2.2.1")]
+    assert check(root, config, expect="2.2.1", tags_on_head=["v2.2.1"]) == "2.2.1"
+    edits = bump(root, config, "2.3.0")
+    lines = content.splitlines(keepends=True)
+    lines[line - 1] = lines[line - 1].replace("2.2.1", "2.3.0")
+    assert (root / "composer.json").read_bytes() == "".join(lines).encode()
+    assert [edit.file for edit in edits] == ["composer.json"]
+    assert find_sites(root, config) == [Site("composer.json", line, "2.3.0")]
+
+
+def test_a_json_site_is_compared_without_its_v(tmp_path: Path) -> None:
+    root = project(
+        tmp_path,
+        'version-files = ["pyproject.toml", "composer.json"]\n',
+        {"composer.json": '{\n  "version": "v1.2.3"\n}\n'},
+    )
+    config = load_release_config(root)
+    assert check(root, config, tags_on_head=["v1.2.3"]) == "1.2.3"
+    (root / "composer.json").write_text(
+        '{\n  "version": "v1.2.4"\n}\n', encoding="utf-8"
+    )
+    with pytest.raises(VersionError) as excinfo:
+        check(root, config)
+    message = str(excinfo.value)
+    assert "pyproject.toml:3: 1.2.3" in message
+    assert "composer.json:2: 1.2.4" in message
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("installed.json", INSTALLED),
+        ("composer.json", '[\n  {\n    "version": "1.2.3"\n  }\n]\n'),
+        ("composer.json", '{\n  "extra": {\n    "version": "v1.2.3"\n  }\n}\n'),
+        ("composer.json", '{"name": "x", "version": "v1.2.3"}\n'),
+        ("composer.json", '{\n  "version": "v1.2.3", "name": "x"\n}\n'),
+        ("composer.json", '{\n  "version": "dev-main"\n}\n'),
+        ("composer.json", '{\n  "version": "V1.2.3"\n}\n'),
+        ("composer.json", '{\n  "version": "vv1.2.3"\n}\n'),
+        ("composer.json", '{\n  "version": v1.2.3\n}\n'),
+        ("composer.json", "{\n  'version': 'v1.2.3'\n}\n"),
+        ("composer.lock", '{\n  "version": "v1.2.3"\n}\n'),
+        ("SITE", '"version": "1.2.3"\n'),
+    ],
+)
+def test_nested_or_misspelled_json_keys_are_not_sites(
+    tmp_path: Path, name: str, content: str
+) -> None:
+    root = project(tmp_path, f'version-files = ["{name}"]\n', {name: content})
+    with pytest.raises(
+        VersionError,
+        match=rf"^{re.escape(name)}: expected exactly one version line, found 0$",
+    ):
+        find_sites(root, load_release_config(root))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'version = "v1.2.3"',
+        "__version__ = 'v1.2.3'",
+        "VERSION=v1.2.3",
+        '  "productVersion": "v1.2.3",',
+        "readonly VERSION='v1.2.3'",
+        'version: "v1.2.3"',
+    ],
+)
+@pytest.mark.parametrize("name", ["SITE", "data.json"])
+def test_only_the_json_key_may_carry_a_v(tmp_path: Path, line: str, name: str) -> None:
+    root = project(tmp_path, f'version-files = ["{name}"]\n', {name: f"{line}\n"})
+    with pytest.raises(VersionError, match="expected exactly one version line"):
+        find_sites(root, load_release_config(root))
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{\n  "version": "v1.2.3",\n  "version": "v1.2.3"\n}\n',
+        '{\n  "version": "v1.2.3",\n  "name": "x", "version": "v2.0.0"\n}\n',
+    ],
+)
+def test_a_json_file_that_repeats_the_top_level_key_is_refused(
+    tmp_path: Path, content: str
+) -> None:
+    root = project(
+        tmp_path, 'version-files = ["composer.json"]\n', {"composer.json": content}
+    )
+    with pytest.raises(
+        VersionError,
+        match=r'^composer\.json: the top-level object states "version" 2 times$',
+    ):
+        bump(root, load_release_config(root), "3.0.0")
+    assert (root / "composer.json").read_bytes() == content.encode()
+
+
+def test_a_json_file_that_does_not_parse_is_refused_with_the_others(
+    tmp_path: Path,
+) -> None:
+    root = project(
+        tmp_path,
+        'version-files = ["composer.json", "SITE"]\n',
+        {"composer.json": '{\n  "version": "v1.2.3",\n}\n', "SITE": "none\n"},
+    )
+    with pytest.raises(VersionError) as excinfo:
+        find_sites(root, load_release_config(root))
+    first, second = str(excinfo.value).splitlines()
+    assert first.startswith("cannot read composer.json: ")
+    assert second == "SITE: expected exactly one version line, found 0"
+
+
+# Before the JSON key counted, a JSON file's site was its other line; it stays
+# so, and a bump leaves the key alone.
+def test_another_site_in_a_json_file_takes_precedence_over_the_key(
+    tmp_path: Path,
+) -> None:
+    content = '{\n  "version": "v9.9.9",\n  "productVersion": "1.2.3"\n}\n'
+    root = project(tmp_path, 'version-files = ["data.json"]\n', {"data.json": content})
+    config = load_release_config(root)
+    assert find_sites(root, config) == [Site("data.json", 3, "1.2.3")]
+    bump(root, config, "2.0.0")
+    assert (root / "data.json").read_bytes() == content.replace(
+        "1.2.3", "2.0.0"
+    ).encode()
 
 
 def test_check_returns_the_agreed_version(tmp_path: Path) -> None:
