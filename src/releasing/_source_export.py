@@ -8,6 +8,15 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 from releasing import processes, reporting
+from releasing.config import (
+    PYPROJECT,
+    STANDALONES,
+    ReleaseConfig,
+    load_release_config,
+)
+
+# The mode Git records for a symbolic link.
+_SYMLINK = "120000"
 
 
 class BuildError(RuntimeError):
@@ -68,6 +77,35 @@ def export(
                 stream.extractall(destination, members=members, filter="tar")
         except (OSError, tarfile.TarError) as exc:
             raise BuildError(f"cannot extract the exported revision: {exc}") from exc
+
+
+def committed_config(root: Path, revision: str, exported: Path) -> ReleaseConfig:
+    """Load the declaration ``revision`` commits, for its export at ``exported``.
+
+    The declaration is read from the commit rather than from the export:
+    ``export-ignore`` decides what an archive ships, and a project may keep its
+    declaration out of it. The files the declaration names are still checked
+    in the export.
+    """
+    names = (PYPROJECT, *STANDALONES)
+    listing = processes.git(root, "ls-tree", "-z", revision, "--", *names)
+    committed: dict[str, bytes] = {}
+    with tempfile.TemporaryDirectory(prefix="releasing-declaration-") as value:
+        blob = Path(value) / "blob"
+        for entry in filter(None, listing.split("\0")):
+            details, _, name = entry.partition("\t")
+            mode, kind, identifier = details.split()
+            if kind != "blob" or name not in names:
+                continue
+            if mode == _SYMLINK:
+                # The export holds the link and the file it names, unless
+                # export-ignore left either out; read it there as before.
+                if (exported / name).is_file():
+                    committed[name] = (exported / name).read_bytes()
+                continue
+            processes.git(root, "cat-file", "blob", identifier, stdout=blob)
+            committed[name] = blob.read_bytes()
+    return load_release_config(exported, committed=committed)
 
 
 def _safe_member(name: str) -> None:

@@ -36,8 +36,9 @@ release build --out "../dist-${version}"
    `export-ignore` there cannot drop a file from the artifacts. Git offers no
    way to ignore `.git/info/attributes`, which still applies; keep it free of
    `export-ignore` and other export attributes.
-2. Loads the release declaration from the export and runs `version check`
-   there, so the version that ships is the committed one. `--expect X.Y.Z`
+2. Reads the release declaration from the commit, so `export-ignore` may keep
+   it out of the artifacts, and runs `version check` in the export, so the
+   version that ships is the committed one. `--expect X.Y.Z`
    pins what that version has to be. A `source-repository` stops here: it is
    released as its tag and builds no artifact, and the command says so.
 3. Runs the changelog check for that version. For an Ansible collection, also

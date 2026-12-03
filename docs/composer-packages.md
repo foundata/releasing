@@ -40,10 +40,11 @@ ecosystem = "composer"
 ```
 
 That ecosystem sets `index = "packagist"`, `version-files = ["composer.json"]`
-and a Keep a Changelog `CHANGELOG.md`. Commit the declaration: the build reads
-it from the committed revision, so it also ships in the archive, and
-`export-ignore` on it would leave the build without one. See
-[The release declaration](./config.md) for everything else it can say.
+and a Keep a Changelog `CHANGELOG.md`. Commit the declaration: the build and
+`tag create` read it from the committed revision. It ships in the archive
+unless `export-ignore` in `.gitattributes` keeps it out, which the release does
+not mind. See [The release declaration](./config.md) for everything else it
+can say.
 
 The version lives in the `"version"` key at the top level of `composer.json`,
 written with a `v` the way the tag is:

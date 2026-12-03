@@ -35,8 +35,9 @@ from releasing import (
     version,
 )
 from releasing._source_export import BuildError as BuildError
+from releasing._source_export import committed_config
 from releasing._source_export import export as export
-from releasing.config import ReleaseConfig, is_archive_prefix, load_release_config
+from releasing.config import ReleaseConfig, is_archive_prefix
 from releasing.forges import Forge, forge_for
 
 # The name belongs to the module that writes and reads the file; it is kept
@@ -174,7 +175,7 @@ def build(
         exported = workspace / "source"
         source = workspace / "source.tar"
         export(root, resolved, exported, archive=source)
-        config = load_release_config(exported)
+        config = committed_config(root, resolved, exported)
         if config.ecosystem == "source-repository":
             raise BuildError(
                 "a source repository is released as its tag and builds no "

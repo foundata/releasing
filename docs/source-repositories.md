@@ -112,11 +112,11 @@ one passed can bind the tag to that commit:
 release tag create "${version}" --revision "${revision}"
 ```
 
-The command exports that revision and checks its declaration and changelog
-there, refuses a dirty working tree, and refuses a tag that already exists
-locally or on the remote. Whether the working tree is at that revision, and
-whether the gate's evidence still matches it, stays with the gate that
-produced it.
+The command reads that revision's declaration from the commit, exports the
+revision and checks its changelog there, refuses a dirty working tree, and
+refuses a tag that already exists locally or on the remote. Whether the working
+tree is at that revision, and whether the gate's evidence still matches it,
+stays with the gate that produced it.
 
 ## Why this order<a id="why-this-order"></a>
 

@@ -19,6 +19,12 @@ that every file it names exists and prints the effective values. The
 validate it. Loading never runs Git or another program, so it works in an
 exported source tree.
 
+`release build` and `release tag create` check a committed revision in its
+`git archive` export, but read that revision's declaration from the commit
+itself. `export-ignore` in `.gitattributes` may therefore keep the
+declaration file out of archives, together with the other repository
+mechanics; the files the declaration names are still checked in the export.
+
 `markdown prepare` and `artifacts verify` run without a declaration.
 `artifacts check` and `artifacts manifest` load it only when `--version` is
 omitted; supplying that option makes the artifact operations independent of

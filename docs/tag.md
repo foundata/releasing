@@ -43,10 +43,10 @@ release tag create "${version}" --manifest "${dist}/artifacts.json"
 creating it.
 
 `--revision` tags something other than `HEAD`. The version and changelog
-checks read that committed revision's declaration and files in a temporary
-export, including its lockfile and dependency pins. The current declaration
-supplies the tag name and message. The working tree is left untouched.
-Pushing is a separate step.
+checks read that committed revision's declaration from the commit and its
+files in a temporary export, including its lockfile and dependency pins. The
+current declaration supplies the tag name and message. The working tree is left
+untouched. Pushing is a separate step.
 
 ## `release tag check X.Y.Z`<a id="tag-check"></a>
 

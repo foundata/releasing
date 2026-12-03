@@ -63,6 +63,15 @@ and the project adheres to
 
 ### Fixed
 
+- `release tag create` and `release build` read the release declaration from
+  the commit they check instead of from its `git archive` export. A
+  declaration that `export-ignore` in `.gitattributes` keeps out of archives,
+  as `.releasing.toml export-ignore` does among other repository mechanics,
+  passed `release config check` but stopped both commands with "no release
+  declaration". The files the declaration names are still checked in the
+  export, and a declaration the commit lacks is reported as before. A
+  declaration file that is not UTF-8 is refused as unreadable instead of
+  stopping every command with a traceback.
 - Attributes the machine declares no longer change what `release build`,
   `release tag create` and `release quay description-set` export: the file
   `core.attributesFile` names, Git's default `~/.config/git/attributes` and

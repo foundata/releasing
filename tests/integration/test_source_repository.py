@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from releasing import cli, forge_api, status, verify
-from tests.support import write_lf
+from tests.support import POSIX_ONLY, write_lf
 
 pytestmark = pytest.mark.integration
 GIT_ENV = {
@@ -141,6 +141,55 @@ def test_tag_create_reads_the_version_from_the_changelog(
     assert run(repository, "tag", "create", "2.7.0", "--offline") == 0
     assert capsys.readouterr().out == "v2.7.0\n"
     assert git(repository, "cat-file", "-t", "v2.7.0").strip() == "tag"
+
+
+def test_a_declaration_kept_out_of_archives_still_declares_the_release(
+    repository: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #5: the declaration among the repository mechanics export-ignore
+    # keeps out of archives. tag create and build read it from the commit.
+    write_lf(repository / ".gitattributes", ".releasing.toml export-ignore\n")
+    git(repository, "add", ".")
+    git(repository, "commit", "-q", "-m", "repository: keep mechanics out")
+    git(repository, "push", "-q", "origin", "main")
+
+    assert run(repository, "config", "check") == 0
+    assert run(repository, "build", "--out", str(tmp_path / "dist")) == 1
+    assert "nothing to build" in capsys.readouterr().err
+    assert run(repository, "tag", "create", "2.7.0", "--offline") == 0
+    assert capsys.readouterr().out == "v2.7.0\n"
+
+
+@POSIX_ONLY
+def test_a_declaration_linked_to_another_file_still_declares_the_release(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repository / "config").mkdir()
+    git(repository, "mv", ".releasing.toml", "config/releasing.toml")
+    (repository / ".releasing.toml").symlink_to("config/releasing.toml")
+    git(repository, "add", ".")
+    git(repository, "commit", "-q", "-m", "repository: link the declaration")
+    git(repository, "push", "-q", "origin", "main")
+
+    assert run(repository, "tag", "create", "2.7.0", "--offline") == 0
+    assert capsys.readouterr().out == "v2.7.0\n"
+
+
+def test_a_declaration_missing_from_the_revision_is_still_reported(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The working tree declares the release; the revision to tag does not.
+    git(repository, "rm", "-q", "--cached", ".releasing.toml")
+    git(repository, "commit", "-q", "-m", "repository: drop the declaration")
+    git(repository, "push", "-q", "origin", "main")
+    write_lf(repository / ".gitignore", ".releasing.toml\n")
+    git(repository, "add", ".gitignore")
+    git(repository, "commit", "-q", "-m", "repository: ignore the declaration")
+
+    assert run(repository, "tag", "create", "2.7.0", "--offline") == 1
+    assert "no release declaration: expected [tool.releasing] in" in (
+        capsys.readouterr().err
+    )
 
 
 def test_verify_checks_the_remote_tag_and_the_forge(

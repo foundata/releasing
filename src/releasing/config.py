@@ -6,7 +6,8 @@ The declaration lives in ``[tool.releasing]`` of ``pyproject.toml`` or, for
 repositories without one, at the top level of ``releasing.toml`` or
 ``.releasing.toml``. Every default is what foundata uses; an adopter overrides
 them in the same table. Loading never runs Git or external programs, so it
-works in an exported tree.
+works in an exported tree; a caller that read the declaration from the commit
+an export came from passes it in.
 """
 
 import re
@@ -148,23 +149,30 @@ class ReleaseConfig:
         return self.tag_message.format(version=version, tag=self.tag(version))
 
 
-def locate(root: Path) -> tuple[Path, Mapping[str, object]]:
+def locate(
+    root: Path, *, committed: Mapping[str, bytes] | None = None
+) -> tuple[Path, Mapping[str, object]]:
     """Find the declaration table below ``root`` without validating it.
 
-    Raise ConfigError when no file declares it or more than one does.
+    ``committed`` holds the files that may declare it, by name, as the commit
+    ``root`` was exported from holds them; given, they take the place of the
+    files below ``root``, which ``export-ignore`` may have left out. Raise
+    ConfigError when no file declares it or more than one does.
     """
     candidates: list[tuple[Path, Mapping[str, object]]] = []
     pyproject = root / PYPROJECT
-    if pyproject.is_file():
-        tool = _table(_load(pyproject).get("tool", {}), pyproject, "tool")
+    data = _contents(root, PYPROJECT, committed)
+    if data is not None:
+        tool = _table(_parse(data, pyproject).get("tool", {}), pyproject, "tool")
         if "releasing" in tool:
             candidates.append(
                 (pyproject, _table(tool["releasing"], pyproject, "tool.releasing"))
             )
     for name in STANDALONES:
         standalone = root / name
-        if standalone.is_file():
-            candidates.append((standalone, _load(standalone)))
+        data = _contents(root, name, committed)
+        if data is not None:
+            candidates.append((standalone, _parse(data, standalone)))
     if not candidates:
         raise ConfigError(
             f"no release declaration: expected [tool.releasing] in {pyproject}, "
@@ -178,18 +186,25 @@ def locate(root: Path) -> tuple[Path, Mapping[str, object]]:
     return candidates[0]
 
 
-def load_release_config(root: Path, *, check_files: bool = True) -> ReleaseConfig:
+def load_release_config(
+    root: Path,
+    *,
+    check_files: bool = True,
+    committed: Mapping[str, bytes] | None = None,
+) -> ReleaseConfig:
     """Load, default and validate the declaration for the project at ``root``.
 
     ``root`` may be a Git checkout or a plain exported tree. Every referenced
     file must exist below it unless ``check_files=False`` for a caller that
-    reads the files from a committed revision instead. Unknown keys are rejected
-    so a misspelled key cannot silently fall back to a default.
+    reads the files from a committed revision instead. ``committed`` supplies
+    the declaration from the commit an exported ``root`` came from; see
+    ``locate``. Unknown keys are rejected so a misspelled key cannot silently
+    fall back to a default.
     """
     root = root.resolve()
     if not root.is_dir():
         raise ConfigError(f"project root must be a directory: {root}")
-    source, raw = locate(root)
+    source, raw = locate(root, committed=committed)
     where = f"{source.name}: "
     _reject_unknown(raw, _KEYS, where)
     ecosystem = _choice(raw, "ecosystem", ECOSYSTEMS, "python", where)
@@ -318,11 +333,25 @@ def _check_files(config: ReleaseConfig) -> None:
         )
 
 
-def _load(path: Path) -> Mapping[str, object]:
+def _contents(
+    root: Path, name: str, committed: Mapping[str, bytes] | None
+) -> bytes | None:
+    """The bytes of one file that may declare the release; None without it."""
+    if committed is not None:
+        return committed.get(name)
+    path = root / name
+    if not path.is_file():
+        return None
     try:
-        with path.open("rb") as stream:
-            return tomllib.load(stream)
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+        return path.read_bytes()
+    except OSError as exc:
+        raise ConfigError(f"cannot read {path}: {exc}") from exc
+
+
+def _parse(data: bytes, path: Path) -> Mapping[str, object]:
+    try:
+        return tomllib.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"cannot read {path}: {exc}") from exc
 
 

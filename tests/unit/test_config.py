@@ -382,3 +382,57 @@ def test_unreadable_toml_and_missing_root(tmp_path: Path) -> None:
         load_release_config(tmp_path)
     with pytest.raises(ConfigError, match="must be a directory"):
         load_release_config(tmp_path / "absent")
+    # Not UTF-8 is unreadable too, not a crash.
+    (tmp_path / "releasing.toml").write_bytes(b'repository = "\xff/x"\n')
+    with pytest.raises(ConfigError, match="cannot read"):
+        load_release_config(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "name, declaration",
+    [
+        ("pyproject.toml", '[tool.releasing]\nrepository = "foundata/example"\n'),
+        ("releasing.toml", 'repository = "foundata/example"\n'),
+        (".releasing.toml", 'repository = "foundata/example"\n'),
+    ],
+)
+def test_a_committed_declaration_takes_the_place_of_the_exported_files(
+    tmp_path: Path, name: str, declaration: str
+) -> None:
+    # export-ignore may keep the declaration out of an export, so a caller
+    # passes it as the commit holds it; the named files are still checked in
+    # the export, and a leftover declaration there does not count.
+    root = project(tmp_path, 'repository = "foundata/leftover"\n')
+    committed = {name: declaration.encode(), "unrelated.toml": b"not = 'read'\n"}
+
+    config = load_release_config(root, committed=committed)
+
+    assert (config.repository, config.source) == (
+        "foundata/example",
+        tmp_path.resolve() / name,
+    )
+    (root / "CHANGELOG.md").unlink()
+    with pytest.raises(ConfigError, match="declared files are missing below"):
+        load_release_config(root, committed=committed)
+
+
+def test_a_committed_declaration_is_missing_or_ambiguous_as_files_are(
+    tmp_path: Path,
+) -> None:
+    root = project(tmp_path, 'repository = "foundata/example"\n')
+    with pytest.raises(ConfigError, match="no release declaration: expected"):
+        load_release_config(root, committed={})
+    with pytest.raises(ConfigError, match="no release declaration: expected"):
+        load_release_config(
+            root, committed={"pyproject.toml": b'[project]\nname = "x"\n'}
+        )
+    with pytest.raises(ConfigError, match="ambiguous"):
+        load_release_config(
+            root,
+            committed={
+                "releasing.toml": b'repository = "foundata/example"\n',
+                ".releasing.toml": b'repository = "foundata/example"\n',
+            },
+        )
+    with pytest.raises(ConfigError, match=r"cannot read .*releasing\.toml"):
+        load_release_config(root, committed={"releasing.toml": b"\xff"})

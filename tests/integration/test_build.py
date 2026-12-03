@@ -409,6 +409,32 @@ def test_build_records_a_manifest_of_exactly_the_built_files(repository: Path) -
     )
 
 
+def test_build_reads_a_declaration_kept_out_of_the_archives(
+    repository: Path,
+) -> None:
+    write_lf(repository / "pyproject.toml", PYPROJECT.partition("[tool.releasing]")[0])
+    write_lf(
+        repository / "releasing.toml",
+        'repository = "foundata/sample"\n'
+        'version-files = ["pyproject.toml", "src/sample/__init__.py"]\n',
+    )
+    write_lf(
+        repository / ".gitattributes",
+        "notes.txt export-ignore\nreleasing.toml export-ignore\n",
+    )
+    git(repository, "add", ".")
+    git(repository, "commit", "-q", "-m", "release: keep the declaration out")
+    out = repository.parent / "dist"
+
+    result = release(repository, "build", "--out", str(out), "--expect", "1.0.0")
+
+    assert result.returncode == 0, result.stderr
+    with tarfile.open(out / "sample-1.0.0.tar.gz") as sdist:
+        names = sdist.getnames()
+    assert "sample-1.0.0/pyproject.toml" in names
+    assert not any(name.endswith("releasing.toml") for name in names)
+
+
 def test_build_uses_the_committed_revision_not_the_working_tree(
     repository: Path,
 ) -> None:

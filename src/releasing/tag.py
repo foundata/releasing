@@ -23,7 +23,7 @@ from releasing import (
     version,
 )
 from releasing.artifacts import Manifest
-from releasing.config import ReleaseConfig, load_release_config
+from releasing.config import ReleaseConfig
 from releasing.forges import Forge, forge_for
 
 
@@ -166,9 +166,10 @@ def check_built_revision(manifest: Manifest, revision: str, expected: str) -> st
 def check_revision(root: Path, revision: str, expected: str) -> str:
     """Return the version a committed revision states, or raise TagError.
 
-    Exports the revision and checks its declaration, version sites, lockfile,
-    pins and changelog there, so the answer describes what was committed
-    rather than what the working tree happens to hold.
+    Reads the revision's declaration from the commit, exports the revision
+    and checks its version sites, lockfile, pins and changelog there, so the
+    answer describes what was committed rather than what the working tree
+    happens to hold.
     """
     with tempfile.TemporaryDirectory(prefix="releasing-tag-") as value:
         exported = Path(value)
@@ -176,7 +177,7 @@ def check_revision(root: Path, revision: str, expected: str) -> str:
         reporting.phase(
             "Checking version sites, lockfile, pins and changelog in the export"
         )
-        config = load_release_config(exported)
+        config = _source_export.committed_config(root, revision, exported)
         found = version.check(exported, config, expect=expected)
         path = exported / config.changelog_path
         try:

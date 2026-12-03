@@ -219,6 +219,56 @@ def test_the_archive_carries_nothing_from_the_machine_that_packed_it(
         assert stream.read().endswith(b"\0" * 1024)
 
 
+@pytest.mark.parametrize(
+    "name, declaration",
+    [
+        (".releasing.toml", ""),
+        ("releasing.toml", ""),
+        ("pyproject.toml", "[tool.releasing]\n"),
+    ],
+)
+def test_a_declaration_kept_out_of_the_archive_still_declares_the_release(
+    plugin: Path, tmp_path: Path, name: str, declaration: str
+) -> None:
+    # A project may count its declaration among the repository mechanics that
+    # export-ignore keeps out of the archive. The declaration is read from
+    # the commit, so config check, build and tag create agree.
+    git(plugin, "rm", "-q", ".releasing.toml")
+    write_lf(
+        plugin / name,
+        declaration + f'repository = "{REPOSITORY}"\necosystem = "composer"\n',
+    )
+    with (plugin / ".gitattributes").open("a", encoding="utf-8", newline="\n") as file:
+        file.write(f"/{name} export-ignore\n")
+    git(plugin, "add", ".")
+    git(plugin, "commit", "-q", "-m", "release: keep the declaration out of archives")
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", str(remote))
+    git(plugin, "remote", "add", "origin", str(remote))
+    git(plugin, "push", "-q", "-u", "origin", "main")
+    out = tmp_path / "dist"
+
+    checked = release(plugin, "config", "check")
+    built = release(plugin, "build", "--out", str(out), "--expect", "2.3.0")
+    tagged = release(
+        plugin,
+        "tag",
+        "create",
+        "2.3.0",
+        "--offline",
+        "--manifest",
+        str(out / "artifacts.json"),
+    )
+
+    assert checked.returncode == 0, checked.stderr
+    assert f"{name}: valid release declaration\n" in captured(checked.stdout)
+    assert built.returncode == 0, built.stderr
+    assert members(out / ARCHIVE) == [
+        member for member in MEMBERS if member != f"{PREFIX}/.releasing.toml"
+    ]
+    assert (tagged.returncode, tagged.stdout) == (0, b"v2.3.0\n"), tagged.stderr
+
+
 def test_attributes_the_machine_declares_change_no_member(
     plugin: Path, tmp_path: Path
 ) -> None:
