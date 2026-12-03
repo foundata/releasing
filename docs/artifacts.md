@@ -6,9 +6,10 @@ SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
 The `artifacts` commands inspect built distributions without extracting them:
-wheels, source distributions and Ansible collection tarballs. The checks cover
-the defects these projects have shipped before: an index page whose relative
-links were never rewritten, and a wheel carrying a tool cache directory.
+wheels, source distributions, Ansible collection tarballs and Composer
+archives. The checks cover the defects these projects have shipped before: an
+index page whose relative links were never rewritten, and a wheel carrying a
+tool cache directory.
 
 ## Table of contents<a id="toc"></a>
 
@@ -43,6 +44,17 @@ The expected version is `--version`, or otherwise the version the project's
 sites state (`release version check`). With a project, every declared
 distribution name must have an artifact. For collection tarballs the README
 named in `MANIFEST.json` is the description.
+
+A `.tar.gz` without `MANIFEST.json` or `PKG-INFO` but with a `composer.json`
+in its top directory is a Composer archive, as
+[`release build`](./build.md#composer-archives) writes one. It must unpack to
+exactly one directory, the top directory itself must be one, and its
+`composer.json` must name the package as `vendor/name`. The version is the
+`version` that file states, read without a leading `v`; a file that states
+none passes, since Composer takes the version from the tag. The file name must
+start with the top directory and a hyphen and end in the version, so
+`identity_from_directory-v2.3.0.tar.gz` carries 2.3.0. A Composer archive has
+no description: Packagist renders the README from the repository.
 
 ## `release artifacts manifest FILE... --out artifacts.json`<a id="artifacts-manifest"></a>
 
@@ -91,7 +103,10 @@ integrity and does not certify a sanity run.
 ## `release artifacts verify artifacts.json`<a id="artifacts-verify"></a>
 
 Fails when a listed file is missing or altered, or when an unlisted wheel or
-tarball lies beside the manifest. A symbolic link is accepted only when its
+tarball lies beside the manifest. When the manifest lists both `X` and
+`X.sha256`, the checksum file must hold one line in the format of `sha256sum`
+that names `X` by its plain file name and states the digest the manifest
+records for it. A symbolic link is accepted only when its
 target stays inside that directory; an external target is rejected before its
 contents are read. Run it directly before uploading, so exactly the validated
 bytes are published. Publication commands apply the same verification.

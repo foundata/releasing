@@ -17,6 +17,7 @@ release build --out "../dist-${version}"
 ## Table of contents<a id="toc"></a>
 
 - [What it does](#what-it-does)
+- [Composer archives](#composer-archives)
 - [Ansible sanity](#ansible-sanity)
 - [Local dependency sources](#local-dependency-sources)
 - [Output](#output)
@@ -40,14 +41,43 @@ release build --out "../dist-${version}"
    against the exported tree, rewritten against the forge at the version's tag
    ref, and copied over the documents named in `copies`. Document paths,
    including symbolic links in their parent directories, must resolve inside
-   the export; this is checked during dry runs too.
+   the export; this is checked during dry runs too. A Composer package skips
+   this step, because Packagist renders the README from the repository.
 5. Builds the distributions. For Python that is a source distribution from the
    export and a wheel from that source distribution, so what is published is
    what installing from source produces. For an Ansible collection it is
-   `ansible-galaxy collection build`.
+   `ansible-galaxy collection build`. For a Composer package it is an archive
+   of the export; see [Composer archives](#composer-archives).
 6. Runs the artifact checks and writes the files plus `artifacts.json` into
    `--out`, which must not exist yet. The directory appears complete or not at
    all.
+
+## Composer archives<a id="composer-archives"></a>
+
+A `composer` build packs the members `git archive` exported into
+`PREFIX-TAG.tar.gz`, every member below `PREFIX/`, and writes
+`PREFIX-TAG.tar.gz.sha256` beside it, one line in the format of `sha256sum`
+with the plain file name. `PREFIX` is `archive-prefix` from the declaration or
+the part of `composer.json`'s `name` after the slash, and `TAG` is the release
+tag, so `identity_from_directory-v2.3.0.tar.gz` for
+`foundata/identity_from_directory` 2.3.0. The manifest records both files.
+
+The archive must have one top directory equal to `PREFIX`, regular files and
+directories only, and a `composer.json` naming the package the export's
+`composer.json` names; a `version` there, if it states one, must be the
+release's, with or without a `v`. A symbolic link in the tree stops the build.
+
+The same revision packs to the same bytes, run after run. Every header comes
+from the commit rather than from the machine: the committer time on every
+member and in the gzip header, owner `root` with uid and gid 0, mode `0664`
+for files and `0775` for directories and executables (what `git archive`
+writes with its default `tar.umask`), the member order `git archive` writes,
+and a global header recording the commit as `git archive`'s does, so
+`git get-tar-commit-id` reads it back. The gzip header names no file. The
+temporary directory, the umask and Git's `tar.umask` therefore change nothing.
+The compression itself is zlib's: a Python built against another zlib, such as
+zlib-ng, compresses the identical tar to other bytes, so compare the
+uncompressed tar across machines.
 
 ## Ansible sanity<a id="ansible-sanity"></a>
 
@@ -116,12 +146,22 @@ never be uploaded. Workspace sources name no directory and are not affected.
 └── sample-1.0.0.tar.gz
 ```
 
+A Composer package's output holds its archive and checksum instead:
+
+```text
+../dist-2.3.0/
+├── artifacts.json
+├── identity_from_directory-v2.3.0.tar.gz
+└── identity_from_directory-v2.3.0.tar.gz.sha256
+```
+
 The artifact paths go to stdout, one per line, so a publishing step can read
 them, followed by the path of the manifest. Everything else, including the
 commands that built them, goes to stderr.
 
 `--dry-run` exports the revision and checks its metadata and README links, then
-reports the sanity and build commands without running them. It writes no output
+reports the sanity and build commands, or the Composer archive it would pack,
+without running them. It writes no output
 directory or passing sanity evidence and records no artifact digests.
 
 Because the build runs before the tag exists, the prepared links point at the

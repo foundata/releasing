@@ -33,8 +33,9 @@ ok       forge release      github has a release for v2.0.0
 `ok` is done. `pending` is not done yet, with nothing wrong. `problem` is done
 wrongly and needs attention rather than continuation, such as a lightweight tag,
 a tag that differs between the remote and this repository, artifacts built from
-a commit the tag does not name, an index serving different bytes than were
-validated, or Packagist listing another commit than the tag names. `unknown` is
+a commit the tag does not name, an index or a Composer package's forge release
+serving different bytes than were validated, or Packagist listing another
+commit than the tag names. `unknown` is
 a service that could not be reached, which is neither progress nor breakage.
 
 ## Exit status<a id="exit-status"></a>
@@ -59,6 +60,16 @@ under the package name `composer.json` states at that commit, as
 
 ```text
 ok       index              packagist lists foundata/identity_from_directory v2.2.1 at 2aba9008ce08
+```
+
+For a `composer` package with `--manifest`, the forge release row also compares
+the files attached to the release with the manifest, as
+[`release verify`](./verify.md#packagist) does, since the forge release is
+where the archive is served. A missing, altered or unexpected file is a
+`problem`; a release that does not exist yet stays `pending`.
+
+```text
+ok       forge release      github has a release for v2.3.0 with the validated files
 ```
 
 The remote asked about the tag is the one the current branch tracks, and

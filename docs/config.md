@@ -47,6 +47,7 @@ the project configuration.
 | `dependency-pins`     | none                      | Requirements whose lower bound follows the project's version. |
 | `readmes`             | one entry for `README.md` | Documents prepared for the index; see below. |
 | `allowed-attribution` | none                      | Tool attributions the project carries on purpose; see below. |
+| `archive-prefix`      | from `composer.json`      | For `composer` only: the directory every member of the archive lies below; see below. |
 
 Ecosystem defaults:
 
@@ -72,6 +73,16 @@ key here. The package name and the repository name may differ, as
 `foundata/identity_from_directory` and
 `foundata/roundcube-plugin-identity-from-directory` do.
 
+`release build` packs a `composer` package's tree into
+`PREFIX-TAG.tar.gz`, every member below `PREFIX/`, and writes its checksum
+beside it; see [Releasing a Composer package](./composer-packages.md). The
+prefix is the part of that `name` after the slash, read from the
+`composer.json` of the revision being built, so `identity_from_directory` for
+the package above. `archive-prefix` names another directory. It must be one
+directory name of letters, digits, `.`, `_` and `-` that starts and ends with a
+letter or digit, so it cannot climb out of the directory the archive is
+unpacked in, and it is refused for every other ecosystem.
+
 Unknown keys are rejected, so a misspelled key cannot silently fall back to a
 default. Paths must be relative, inside the project and without `..`.
 
@@ -92,6 +103,9 @@ An array of tables, one per document that ships in an artifact:
 The tag ref is the default because the index page of version X should link to
 the files of version X. The tag is pushed with the release, or the artifacts are
 never uploaded.
+
+A `composer` package prepares no document: Packagist renders the README from
+the repository, and the archive keeps the committed one.
 
 ### `dependency-pins`<a id="dependency-pins"></a>
 
@@ -177,6 +191,14 @@ A Composer package, in `releasing.toml` beside its `composer.json`:
 ```toml
 repository = "foundata/roundcube-plugin-identity-from-directory"
 ecosystem = "composer"
+```
+
+The same package with its archive unpacking to `identity-plugin/` instead:
+
+```toml
+repository = "foundata/roundcube-plugin-identity-from-directory"
+ecosystem = "composer"
+archive-prefix = "identity-plugin"
 ```
 
 An Ansible collection, in `releasing.toml` (or `.releasing.toml`):

@@ -34,6 +34,7 @@ P2 = f"https://repo.packagist.org/p2/{PACKAGE}.json"
 LATEST = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 RELEASE = f"https://api.github.com/repos/{REPOSITORY}/releases/tags/v2.2.1"
 TOKEN = "s3cr3t-T0KEN"
+ARCHIVE = "identity_from_directory-v2.2.1.tar.gz"
 CHANGELOG = f"""# Changelog
 
 ## [Unreleased]
@@ -121,8 +122,16 @@ def listing(reference: str) -> bytes:
 
 @pytest.fixture
 def services(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """Packagist and the forge, answering from what the test puts here."""
-    state: dict[str, Any] = {"requests": [], "p2": b"{}", "post": 202}
+    """Packagist and the forge, answering from what the test puts here.
+
+    The forge release carries the archive ``manifest`` records, with its digest.
+    """
+    state: dict[str, Any] = {
+        "requests": [],
+        "p2": b"{}",
+        "post": 202,
+        "assets": [{"name": ARCHIVE, "digest": "sha256:" + "b" * 64}],
+    }
 
     def urlopen(request: Any, timeout: float = 0) -> Response:
         state["requests"].append(request)
@@ -141,7 +150,10 @@ def services(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             return response
         if request.full_url == P2:
             return Response(state["p2"])
-        assert request.full_url in (LATEST, RELEASE)
+        if request.full_url == RELEASE:
+            document = {"tag_name": "v2.2.1", "assets": state["assets"]}
+            return Response(json.dumps(document).encode())
+        assert request.full_url == LATEST
         return Response(b'{"tag_name": "v2.2.1"}')
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
@@ -158,12 +170,7 @@ def manifest(directory: Path, revision: str) -> Path:
                 "repository": REPOSITORY,
                 "version": "2.2.1",
                 "sourceRevision": revision,
-                "artifacts": [
-                    {
-                        "filename": "identity_from_directory-v2.2.1.tar.gz",
-                        "sha256": "b" * 64,
-                    }
-                ],
+                "artifacts": [{"filename": ARCHIVE, "sha256": "b" * 64}],
             }
         ),
     )
@@ -281,13 +288,61 @@ def test_verify_compares_packagist_with_the_pushed_tag(
 
     output = capsys.readouterr()
     assert output.out == ""
+    # With a manifest, the forge release serves the archive it records.
+    assets = (
+        f"» GET {RELEASE} → 200\n"
+        "» Verified the github release v2.2.1 carries the validated files\n"
+        if with_manifest
+        else ""
+    )
     assert output.err == (
         f"» Verified origin has v2.2.1 at {revision[:12]}\n"
         f"» GET {P2} → 200\n"
         f"» Verified packagist lists {PACKAGE} v2.2.1 at {revision[:12]}\n"
-        f"» GET {LATEST} → 200\n"
+        + assets
+        + f"» GET {LATEST} → 200\n"
         "» Verified github reports v2.2.1 as the latest release\n"
     )
+
+
+@pytest.mark.parametrize(
+    "assets, problem",
+    [
+        ([], f"{ARCHIVE}: not attached"),
+        (
+            [{"name": ARCHIVE, "digest": "sha256:" + "c" * 64}],
+            f"{ARCHIVE}: attached digest differs from the validated file",
+        ),
+        (
+            [
+                {"name": ARCHIVE, "digest": "sha256:" + "b" * 64},
+                {"name": "other.zip", "digest": "sha256:" + "d" * 64},
+            ],
+            "other.zip: attached but not in the manifest",
+        ),
+    ],
+)
+def test_verify_fails_when_the_forge_release_carries_other_files(
+    plugin: Path,
+    tmp_path: Path,
+    services: dict[str, Any],
+    capsys: pytest.CaptureFixture[str],
+    assets: list[dict[str, str]],
+    problem: str,
+) -> None:
+    services["p2"] = listing(head(plugin))
+    services["assets"] = assets
+
+    path = manifest(tmp_path, head(plugin))
+
+    assert cli.main(["verify", str(path), "--project", str(plugin)]) == 1
+
+    error = capsys.readouterr().err
+    assert "the github release v2.2.1 carries other files than were validated" in (
+        error
+    )
+    assert f"  {problem}\n" in error
+    assert LATEST not in [request.full_url for request in services["requests"]]
 
 
 def test_verify_fails_when_packagist_lists_another_commit(

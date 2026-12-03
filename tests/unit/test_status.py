@@ -674,7 +674,154 @@ def test_packagist_ignores_the_manifest_for_the_index_row(
         ),
     )
 
+    # The forge release serves the archive, so it is compared with the manifest.
+    monkeypatch.setattr(
+        verify,
+        "forge_assets",
+        lambda forge, tag: [
+            verify.IndexFile("identity_from_directory-v2.2.1.tar.gz", "b" * 64)
+        ],
+    )
+
     report = status.collect(tmp_path, config, FORGE, "2.2.1", manifest=manifest)
 
     assert states(report)["artifact revision"] == status.OK
     assert states(report)["index"] == status.OK
+    assert states(report)["forge release"] == status.OK
+
+
+ARCHIVE = "identity_from_directory-v2.3.0.tar.gz"
+COMPOSER_MANIFEST = replace(
+    MANIFEST,
+    version="2.3.0",
+    source_revision=TAGGED,
+    artifacts=(
+        ManifestEntry(ARCHIVE, "4" * 64, 88083),
+        ManifestEntry(f"{ARCHIVE}.sha256", "5" * 64, 104),
+    ),
+)
+VALIDATED = [
+    verify.IndexFile("artifacts.json", "6" * 64),
+    verify.IndexFile(ARCHIVE, "4" * 64),
+    verify.IndexFile(f"{ARCHIVE}.sha256", "5" * 64),
+]
+
+
+def forge_assets(
+    monkeypatch: pytest.MonkeyPatch, *answers: list[verify.IndexFile] | str | None
+) -> list[str]:
+    """Answer the forge's asset question in turn; a string is a forge error.
+
+    The last answer repeats. Packagist lists the version at the tag.
+    """
+    queue = list(answers)
+    asked: list[str] = []
+
+    def assets(forge: Forge, tag: str) -> list[verify.IndexFile] | None:
+        asked.append(tag)
+        answer = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(answer, str):
+            raise forge_api.ForgeError(answer)
+        return answer
+
+    def exists(forge: Forge, tag: str) -> bool:
+        raise AssertionError("a Composer release with a manifest compares assets")
+
+    monkeypatch.setattr(verify, "forge_assets", assets)
+    monkeypatch.setattr(status, "sleep", lambda seconds: None)
+    monkeypatch.setattr(
+        verify,
+        "packagist_reference",
+        lambda name, version, **kwargs: verify.IndexReference(
+            name, f"v{version}", TAGGED
+        ),
+    )
+    monkeypatch.setattr(verify, "composer_name", lambda root, revision: PACKAGE)
+    monkeypatch.setattr(forge_api, "release_exists", exists)
+    return asked
+
+
+def test_a_composer_release_carrying_the_validated_files_is_complete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = composer_project(tmp_path, "2.3.0")
+    arrange(monkeypatch, tagged("2.3.0"))
+    asked = forge_assets(monkeypatch, VALIDATED)
+
+    report = status.collect(
+        tmp_path, config, FORGE, "2.3.0", manifest=COMPOSER_MANIFEST
+    )
+
+    assert details(report)["forge release"] == (
+        "github has a release for v2.3.0 with the validated files"
+    )
+    assert report.complete
+    assert asked == ["v2.3.0"]
+
+
+def test_a_composer_release_with_other_files_needs_attention(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = composer_project(tmp_path, "2.3.0")
+    arrange(monkeypatch, tagged("2.3.0"))
+    forge_assets(monkeypatch, [verify.IndexFile(ARCHIVE, "9" * 64)])
+
+    report = status.collect(
+        tmp_path, config, FORGE, "2.3.0", manifest=COMPOSER_MANIFEST
+    )
+
+    assert states(report)["forge release"] == status.PROBLEM
+    assert details(report)["forge release"] == (
+        f"{ARCHIVE}: attached digest differs from the validated file; "
+        f"{ARCHIVE}.sha256: not attached"
+    )
+    assert [step.name for step in report.broken] == ["forge release"]
+
+
+def test_a_composer_release_that_appears_late_is_waited_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = composer_project(tmp_path, "2.3.0")
+    arrange(monkeypatch, tagged("2.3.0"))
+    asked = forge_assets(monkeypatch, None, None, VALIDATED)
+
+    report = status.collect(
+        tmp_path, config, FORGE, "2.3.0", manifest=COMPOSER_MANIFEST
+    )
+
+    assert states(report)["forge release"] == status.OK
+    assert len(asked) == 3
+
+
+@pytest.mark.parametrize(
+    "answer, state, detail",
+    [
+        (None, status.PENDING, "github has no release for v2.3.0"),
+        ("HTTP 500", status.UNKNOWN, "HTTP 500"),
+    ],
+)
+def test_a_composer_release_that_is_missing_or_unreachable_is_not_broken(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str | None,
+    state: str,
+    detail: str,
+) -> None:
+    config = composer_project(tmp_path, "2.3.0")
+    arrange(monkeypatch, tagged("2.3.0"))
+    forge_assets(monkeypatch, answer)
+
+    report = status.collect(
+        tmp_path,
+        config,
+        FORGE,
+        "2.3.0",
+        manifest=COMPOSER_MANIFEST,
+        wait_for_forge=False,
+    )
+
+    assert (states(report)["forge release"], details(report)["forge release"]) == (
+        state,
+        detail,
+    )
+    assert report.broken == ()

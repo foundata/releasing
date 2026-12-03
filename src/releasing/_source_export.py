@@ -16,15 +16,19 @@ class BuildError(RuntimeError):
     __module__ = "releasing.build"
 
 
-def export(root: Path, revision: str, destination: Path) -> None:
+def export(
+    root: Path, revision: str, destination: Path, *, archive: Path | None = None
+) -> None:
     """Extract ``revision`` of the repository at ``root`` into ``destination``.
 
     The caller owns the destination, including any partial extraction left by
     a failure. This function owns and cleans up only its temporary archive.
+    ``archive`` keeps the tar ``git archive`` writes at that path instead, for
+    a caller that packs the same members again; the caller owns that file.
     """
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="releasing-export-") as value:
-        archive = Path(value) / "source.tar"
+        tar = Path(value) / "source.tar" if archive is None else archive
         reporting.phase(f"Exporting {revision[:12]} into a temporary directory")
         # A release is a commit, so two machines exporting it must produce the
         # same bytes. git archive applies core.autocrlf and core.eol, which
@@ -41,11 +45,11 @@ def export(root: Path, revision: str, destination: Path) -> None:
             "archive",
             "--format=tar",
             revision,
-            stdout=archive,
+            stdout=tar,
             echo=True,
         )
         try:
-            with tarfile.open(archive, mode="r:") as stream:
+            with tarfile.open(tar, mode="r:") as stream:
                 members = stream.getmembers()
                 for member in members:
                     _safe_member(member.name)

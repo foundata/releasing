@@ -36,10 +36,14 @@ from `--help`.
   it.
 - **Index**: where an artifact is published. PyPI or Ansible Galaxy; the
   `index` key selects it, and `none` means the project publishes no artifact.
+  Packagist is an index too, but one that reads the repository at the tag
+  rather than receiving the artifact, so publishing there is a notification.
 - **Ecosystem**: which build tool and which defaults apply, `python`,
-  `ansible-collection` or `source-repository`. It sets `index`,
+  `ansible-collection`, `composer` or `source-repository`. It sets `index`,
   `version-files` and the changelog format unless the declaration overrides
-  them. A source repository builds nothing and is released as its tag.
+  them. A source repository builds nothing and is released as its tag. A
+  Composer package builds an archive of its tagged tree, which only the forge
+  release serves.
 - **Declaration**: the `[tool.releasing]` table in `pyproject.toml`, or the
   same keys at the top level of a `releasing.toml` or `.releasing.toml`. Every
   project-aware command reads it; see
@@ -55,13 +59,14 @@ A published artifact takes its name from the packaging metadata on the index
 side, never from the repository it was built in. The forge name and the
 published name are allowed to differ, and usually do:
 
-|             Repository (forge)             |                      Packaging metadata                      | Published as |
-| :----------------------------------------- | :----------------------------------------------------------- | :----------- |
-| `foundata/releasing`                       | `[project] name = "releasing"`                               | `releasing-4.1.0-py3-none-any.whl` |
-| `foundata/ansible-docsmith`                | `[project] name = "ansible-docsmith"`                        | `ansible_docsmith-2.2.0-py3-none-any.whl` |
-| `foundata/scanmole`                        | two members, `scanmole` and `scanmole-gui`                   | `scanmole-1.2.0.tar.gz` and `scanmole_gui-1.2.0.tar.gz` |
-| `foundata/ansible-collection-apache-httpd` | `namespace: foundata`, `name: apache_httpd`                  | `foundata-apache_httpd-1.3.0.tar.gz` |
-| `foundata/ansible-skeletons`               | none; its `pyproject.toml` is development tooling at `0.0.0` | nothing, the tag `v2.7.0` is the release |
+|                 Repository (forge)                  |                       Packaging metadata                        | Published as |
+| :-------------------------------------------------- | :-------------------------------------------------------------- | :----------- |
+| `foundata/releasing`                                | `[project] name = "releasing"`                                  | `releasing-4.1.0-py3-none-any.whl` |
+| `foundata/ansible-docsmith`                         | `[project] name = "ansible-docsmith"`                           | `ansible_docsmith-2.2.0-py3-none-any.whl` |
+| `foundata/scanmole`                                 | two members, `scanmole` and `scanmole-gui`                      | `scanmole-1.2.0.tar.gz` and `scanmole_gui-1.2.0.tar.gz` |
+| `foundata/ansible-collection-apache-httpd`          | `namespace: foundata`, `name: apache_httpd`                     | `foundata-apache_httpd-1.3.0.tar.gz` |
+| `foundata/ansible-skeletons`                        | none; its `pyproject.toml` is development tooling at `0.0.0`    | nothing, the tag `v2.7.0` is the release |
+| `foundata/roundcube-plugin-identity-from-directory` | `"name": "foundata/identity_from_directory"` in `composer.json` | `foundata/identity_from_directory` on Packagist, `identity_from_directory-v2.2.1.tar.gz` on the forge release |
 
 A Python distribution therefore has three spellings: the install name
 (`ansible-docsmith`), the file name (`ansible_docsmith-...`, escaped by
@@ -310,7 +315,13 @@ the current one.
   tree moved on from its tag, and a fake Quay API in place of `urlopen`. The
   tests check what is sent, to which repository and with which token, without
   reaching quay.io.
+- `tests/integration/test_composer_build.py`: real Composer builds of a
+  temporary repository, including byte-identical rebuilds under another
+  temporary directory, umask and `tar.umask`.
 - `tests/fixtures/cases.json`: small reviewed inputs and exact expected output.
+- `tests/fixtures/packagist/`: Packagist's Composer 2 metadata for
+  `foundata/identity_from_directory`, recorded from
+  `https://repo.packagist.org/p2/`, which the Packagist tests answer with.
 - `tests/fixtures/requirements/`: a representative guide and the inventory
   produced by the former guidelines script, preserved as a compatibility
   fixture. Requirement tests also cover invalid exports, retirement records,

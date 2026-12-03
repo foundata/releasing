@@ -11,6 +11,7 @@ from releasing import forge_api, forge_release, processes, reporting
 from releasing.artifacts import (
     ArtifactError,
     build_manifest,
+    checksum_text,
     dump_manifest,
     load_manifest,
 )
@@ -403,3 +404,86 @@ def test_relative_assets_keep_the_verified_bytes_when_execution_changes_director
 
     monkeypatch.setattr(processes, "run", read_assets)
     assert forge_release.execute(project.root, prepared) == "created"
+
+
+def test_a_composer_release_attaches_the_archive_and_its_checksum_in_one_call(
+    project: ReleaseConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # gh creates a release with assets as a draft and publishes it once every
+    # file arrived, so all of them have to be in the one call.
+    directory = project.root / "dist"
+    directory.mkdir()
+    archive = directory / "example-v1.0.0.tar.gz"
+    archive.write_bytes(b"composer archive")
+    checksum = directory / f"{archive.name}.sha256"
+    checksum.write_bytes(checksum_text(archive).encode())
+    path = directory / "artifacts.json"
+    path.write_text(
+        dump_manifest(
+            build_manifest(
+                [archive, checksum],
+                repository="foundata/example",
+                version="1.0.0",
+                source_revision="a" * 40,
+            )
+        ),
+        encoding="utf-8",
+    )
+    prepared = forge_release.plan(
+        project.root,
+        project,
+        FORGE,
+        "1.0.0",
+        manifest=load_manifest(path),
+        manifest_path=path,
+    )
+    calls: list[dict[str, bytes]] = []
+
+    def record(argv: list[str], **kwargs: object) -> str:
+        assets = [Path(value) for value in argv[argv.index("--notes-file") + 2 :]]
+        calls.append({asset.name: asset.read_bytes() for asset in assets})
+        return "https://github.com/foundata/example/releases/tag/v1.0.0\n"
+
+    monkeypatch.setattr(processes, "run", record)
+    forge_release.execute(project.root, prepared)
+
+    assert calls == [
+        {
+            "artifacts.json": path.read_bytes(),
+            archive.name: b"composer archive",
+            checksum.name: checksum.read_bytes(),
+        }
+    ]
+    assert list(calls[0]) == ["artifacts.json", archive.name, checksum.name]
+
+
+def test_a_checksum_that_does_not_match_its_archive_is_not_attached(
+    project: ReleaseConfig,
+) -> None:
+    directory = project.root / "dist"
+    directory.mkdir()
+    archive = directory / "example-v1.0.0.tar.gz"
+    archive.write_bytes(b"composer archive")
+    checksum = directory / f"{archive.name}.sha256"
+    checksum.write_bytes(f"{'0' * 64}  {archive.name}\n".encode())
+    path = directory / "artifacts.json"
+    path.write_text(
+        dump_manifest(
+            build_manifest(
+                [archive, checksum],
+                repository="foundata/example",
+                version="1.0.0",
+                source_revision="a" * 40,
+            )
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(forge_release.ForgeReleaseError, match="states another SHA-256"):
+        forge_release.plan(
+            project.root,
+            project,
+            FORGE,
+            "1.0.0",
+            manifest=load_manifest(path),
+            manifest_path=path,
+        )

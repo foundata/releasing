@@ -103,6 +103,24 @@ def test_export_preserves_files_links_and_the_caller_directory(
     assert list(scratch.iterdir()) == []
 
 
+def test_export_keeps_the_archive_where_the_caller_asks(
+    tmp_path: Path, scratch: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A Composer build packs the very members it checked in the export.
+    member = tarfile.TarInfo("composer.json")
+    archives = archive_git(monkeypatch, [member])
+    kept = tmp_path / "kept.tar"
+    destination = tmp_path / "destination"
+
+    export(tmp_path, "revision", destination, archive=kept)
+
+    assert archives == [kept]
+    with tarfile.open(kept) as stream:
+        assert stream.getnames() == ["composer.json"]
+    assert (destination / "composer.json").read_bytes() == b"contents\n"
+    assert list(scratch.iterdir()) == []
+
+
 def test_export_preserves_a_git_failure_and_cleans_its_partial_archive(
     tmp_path: Path, scratch: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

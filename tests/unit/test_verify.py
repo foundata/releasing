@@ -225,3 +225,135 @@ def test_both_http_callers_ask_for_a_revalidated_answer(
     assert len(captured) == 2
     for request in captured:
         assert request.get_header("Cache-control") == "no-cache"
+
+
+ARCHIVE = "identity_from_directory-v2.3.0.tar.gz"
+COMPOSER = Manifest(
+    repository="foundata/example",
+    version="2.3.0",
+    source_revision="a" * 40,
+    artifacts=(
+        ManifestEntry(ARCHIVE, "4" * 64, 88083),
+        ManifestEntry(f"{ARCHIVE}.sha256", "5" * 64, 104),
+    ),
+    created="2026-12-03T10:00:00+00:00",
+)
+
+
+def asset(name: str, digest: str | None) -> dict[str, object]:
+    """One entry of a release's assets, shaped as GitHub's REST API documents it."""
+    return {
+        "url": f"https://api.github.com/repos/foundata/example/releases/assets/{name}",
+        "browser_download_url": (
+            f"https://github.com/foundata/example/releases/download/v2.3.0/{name}"
+        ),
+        "id": 1,
+        "name": name,
+        "label": "",
+        "state": "uploaded",
+        "content_type": "application/octet-stream",
+        "size": 1024,
+        "digest": digest,
+        "download_count": 0,
+    }
+
+
+def release(*assets: dict[str, object]) -> dict[str, object]:
+    return {
+        "tag_name": "v2.3.0",
+        "draft": False,
+        "prerelease": False,
+        "assets": list(assets),
+    }
+
+
+def test_forge_assets_are_read_with_their_digests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = answer(
+        monkeypatch,
+        release(
+            asset("artifacts.json", "sha256:" + "6" * 64),
+            asset(ARCHIVE, "sha256:" + "4" * 64),
+            asset(f"{ARCHIVE}.sha256", "sha256:" + "5" * 64),
+        ),
+    )
+    attached = verify.forge_assets(FORGE, "v2.3.0")
+    assert seen == [
+        "https://api.github.com/repos/foundata/example/releases/tags/v2.3.0"
+    ]
+    assert attached == [
+        verify.IndexFile("artifacts.json", "6" * 64),
+        verify.IndexFile(ARCHIVE, "4" * 64),
+        verify.IndexFile(f"{ARCHIVE}.sha256", "5" * 64),
+    ]
+    assert verify.compare_forge_assets(COMPOSER, attached or []) == []
+
+
+def test_a_forge_asset_without_a_digest_has_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answer(monkeypatch, release(asset(ARCHIVE, None), asset("x", "md5:" + "0" * 32)))
+    assert verify.forge_assets(FORGE, "v2.3.0") == [
+        verify.IndexFile(ARCHIVE, ""),
+        verify.IndexFile("x", ""),
+    ]
+
+
+def test_a_missing_release_has_no_assets_and_a_broken_one_is_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answer(monkeypatch, None, status=404)
+    assert verify.forge_assets(FORGE, "v2.3.0") is None
+    with pytest.raises(verify.VerificationError, match="github has no release"):
+        verify.check_forge_assets(FORGE, "v2.3.0", COMPOSER)
+    answer(monkeypatch, {"tag_name": "v2.3.0"})
+    with pytest.raises(verify.VerificationError, match="lists no assets"):
+        verify.forge_assets(FORGE, "v2.3.0")
+    answer(monkeypatch, release({"digest": None}))
+    with pytest.raises(verify.VerificationError, match="an asset has no name"):
+        verify.forge_assets(FORGE, "v2.3.0")
+
+
+def test_compare_forge_assets_reports_every_difference() -> None:
+    problems = verify.compare_forge_assets(
+        COMPOSER,
+        [
+            verify.IndexFile("artifacts.json", "6" * 64),
+            verify.IndexFile(ARCHIVE, ""),
+            verify.IndexFile("notes.txt", "7" * 64),
+        ],
+    )
+    assert problems == [
+        f"{ARCHIVE}: the forge reports no SHA-256",
+        f"{ARCHIVE}.sha256: not attached",
+        "notes.txt: attached but not in the manifest",
+    ]
+    assert verify.compare_forge_assets(
+        COMPOSER,
+        [
+            verify.IndexFile(ARCHIVE, "9" * 64),
+            verify.IndexFile(f"{ARCHIVE}.sha256", "5" * 64),
+        ],
+    ) == [f"{ARCHIVE}: attached digest differs from the validated file"]
+
+
+def test_check_forge_assets_names_what_differs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answer(monkeypatch, release(asset(ARCHIVE, "sha256:" + "9" * 64)))
+    with pytest.raises(verify.VerificationError) as caught:
+        verify.check_forge_assets(FORGE, "v2.3.0", COMPOSER)
+    assert str(caught.value) == (
+        "the github release v2.3.0 carries other files than were validated:\n"
+        f"  {ARCHIVE}: attached digest differs from the validated file\n"
+        f"  {ARCHIVE}.sha256: not attached"
+    )
+    answer(
+        monkeypatch,
+        release(
+            asset(ARCHIVE, "sha256:" + "4" * 64),
+            asset(f"{ARCHIVE}.sha256", "sha256:" + "5" * 64),
+        ),
+    )
+    verify.check_forge_assets(FORGE, "v2.3.0", COMPOSER)

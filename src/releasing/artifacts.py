@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Distribution artifacts: inspect them, check them, record their digests.
 
-Wheels, source distributions and Ansible collection tarballs are inspected
-without extraction. The checks are the ones that caught real defects: the
-version in the metadata and in the file name, relative links in the
-description that break on the index, tool caches and bytecode that leaked into
-a published wheel, and unsafe archive members. The manifest records the
-SHA-256 of every file that passed, so what is uploaded and later served can be
-compared with what was validated. Nothing here runs Git or another program.
+Wheels, source distributions, Ansible collection tarballs and Composer
+archives are inspected without extraction. The checks are the ones that caught
+real defects: the version in the metadata and in the file name, relative links
+in the description that break on the index, tool caches and bytecode that
+leaked into a published wheel, and unsafe archive members. The manifest
+records the SHA-256 of every file that passed, so what is uploaded and later
+served can be compared with what was validated. A ``.sha256`` file it lists
+beside the file it names must state that file's digest. Nothing here runs Git
+or another program.
 """
 
 import hashlib
@@ -31,9 +33,19 @@ from packaging.utils import (
 from packaging.version import InvalidVersion, Version
 
 from releasing import markdown
+from releasing.config import is_archive_prefix
 
 SCHEMA_VERSION = 1
 MANIFEST = "artifacts.json"
+# The checksum file published beside a Composer archive, in sha256sum's format.
+CHECKSUM_SUFFIX = ".sha256"
+_CHECKSUM_LINE = re.compile(r"(?P<digest>[0-9a-fA-F]{64}) [ *](?P<name>[^\n]+)\n?")
+_MAX_CHECKSUM_BYTES = 4096
+# Composer's rule for a package name, from its composer.json schema, written
+# with a mandatory separator between runs so that matching cannot backtrack.
+COMPOSER_NAME = re.compile(
+    r"[a-z0-9]+(?:[_.-][a-z0-9]+)*/[a-z0-9]+(?:(?:[_.]|-{1,2})[a-z0-9]+)*"
+)
 _FORBIDDEN_PARTS = frozenset(
     {
         ".git",
@@ -58,7 +70,13 @@ class ArtifactError(ValueError):
 
 @dataclass(frozen=True)
 class Artifact:
-    """What an archive says about itself: kind, name, version, description, members."""
+    """What an archive says about itself: kind, name, version, description, members.
+
+    ``prefix`` is the one directory every member of a Composer archive lies
+    below, and empty for the other kinds. A Composer archive's ``version`` is
+    the one its ``composer.json`` states without a leading ``v``, and empty
+    when that file states none.
+    """
 
     path: Path
     kind: str
@@ -66,15 +84,18 @@ class Artifact:
     version: str
     description: str
     members: tuple[str, ...]
+    prefix: str = ""
 
 
 def inspect(path: Path) -> Artifact:
-    """Read the metadata and member list of a wheel, sdist or collection tarball."""
+    """Read the metadata and member list of a wheel or a distribution tarball."""
     if path.suffix == ".whl":
         return _inspect_wheel(path)
     if path.name.endswith(".tar.gz"):
         return _inspect_tarball(path)
-    raise ArtifactError(f"{path.name}: not a wheel, sdist or collection tarball")
+    raise ArtifactError(
+        f"{path.name}: not a wheel, sdist, collection tarball or Composer archive"
+    )
 
 
 def check(
@@ -84,21 +105,29 @@ def check(
 
     ``version`` is the version every artifact must carry in its metadata and
     file name. ``names`` are the distribution names that must all be present.
+    A Composer archive need not state a version in its ``composer.json``, and
+    has no description: Packagist shows the README from the repository.
     """
     problems: list[str] = []
     seen: set[str] = set()
     for artifact in artifacts:
         where = artifact.path.name
         seen.add(artifact.name)
-        if artifact.version != version:
+        composer = artifact.kind == "composer"
+        if artifact.version != version and not (composer and not artifact.version):
             problems.append(
                 f"{where}: metadata version {artifact.version} != {version}"
             )
-        if not _filename_has_version(artifact, version):
+        if composer and not where.startswith(f"{artifact.prefix}-"):
+            problems.append(
+                f"{where}: file name does not start with its directory "
+                f"{artifact.prefix}"
+            )
+        elif not _filename_has_version(artifact, version):
             problems.append(f"{where}: file name does not carry version {version}")
         for member in artifact.members:
             problems.extend(f"{where}: {reason}" for reason in _member_problems(member))
-        if artifact.kind != "wheel" or artifact.description:
+        if not composer and (artifact.kind != "wheel" or artifact.description):
             problems.extend(
                 f"{where}: {reason}" for reason in _description_problems(artifact)
             )
@@ -113,6 +142,13 @@ def check(
 def _filename_has_version(artifact: Artifact, expected: str) -> bool:
     """Compare the version field using the artifact kind's filename format."""
     filename = artifact.path.name
+    if artifact.kind == "composer":
+        # The directory, then the tag, which ends in the version whatever
+        # tag-format puts before it: v2.3.0 carries 2.3.0, v12.3.0 does not.
+        tag = filename.removesuffix(".tar.gz").removeprefix(f"{artifact.prefix}-")
+        return filename.endswith(".tar.gz") and bool(
+            re.fullmatch(r"(?:.*[^0-9.])?" + re.escape(expected), tag)
+        )
     if artifact.kind == "collection":
         # Namespace and collection names contain no hyphens; versions may.
         fields = filename.removesuffix(".tar.gz").split("-", 2)
@@ -170,6 +206,38 @@ def sha256_file(path: Path) -> str:
     except OSError as exc:
         raise ArtifactError(f"cannot read {path}: {exc}") from exc
     return digest.hexdigest()
+
+
+def checksum_text(path: Path) -> str:
+    """The line ``sha256sum`` writes for ``path``: digest, two spaces, file name.
+
+    The name is the plain file name, so ``sha256sum -c`` succeeds in the
+    directory that holds both files, wherever that is.
+    """
+    return f"{sha256_file(path)}  {path.name}\n"
+
+
+def read_composer_json(text: str | bytes, *, where: str) -> tuple[str, str]:
+    """The package name and version a ``composer.json`` states.
+
+    The name must be ``vendor/name`` as Composer spells it. The version is
+    optional, since Composer takes it from the tag, and is returned without a
+    leading ``v``; an empty string means none. ``where`` names the file in
+    messages.
+    """
+    try:
+        document = json.loads(text)
+    except (UnicodeError, ValueError) as exc:
+        raise ArtifactError(f"{where} is not valid JSON: {exc}") from exc
+    if not isinstance(document, dict):
+        raise ArtifactError(f"{where} holds no JSON object")
+    name = document.get("name")
+    if not isinstance(name, str) or not COMPOSER_NAME.fullmatch(name):
+        raise ArtifactError(f"{where} states no package name as vendor/name")
+    version = document.get("version", "")
+    if not isinstance(version, str):
+        raise ArtifactError(f"{where} states a version that is not a string")
+    return name, version.removeprefix("v")
 
 
 def build_manifest(
@@ -424,6 +492,8 @@ def verify_manifest(manifest: Manifest, directory: Path) -> list[str]:
             problems.append(f"{entry.filename}: missing")
         elif sha256_file(path) != entry.sha256:
             problems.append(f"{entry.filename}: SHA-256 differs from the manifest")
+        else:
+            problems.extend(_checksum_problems(manifest, entry, path))
     for path in sorted(directory.iterdir()):
         if (
             path.name not in listed
@@ -432,6 +502,37 @@ def verify_manifest(manifest: Manifest, directory: Path) -> list[str]:
         ):
             problems.append(f"{path.name}: not in the manifest")
     return problems
+
+
+def _checksum_problems(
+    manifest: Manifest, entry: ManifestEntry, path: Path
+) -> list[str]:
+    """Whether a listed ``X.sha256`` states the digest of the listed file ``X``.
+
+    Only a checksum file whose subject the manifest lists too is read; its
+    own digest was compared already, so this is what ties the two together.
+    """
+    subject = entry.filename.removesuffix(CHECKSUM_SUFFIX)
+    digests = {item.filename: item.sha256 for item in manifest.artifacts}
+    if subject == entry.filename or subject not in digests:
+        return []
+    try:
+        with path.open("rb") as stream:
+            content = stream.read(_MAX_CHECKSUM_BYTES + 1)
+    except OSError as exc:
+        return [f"{entry.filename}: cannot read the checksum file: {exc}"]
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        text = ""
+    line = _CHECKSUM_LINE.fullmatch(text)
+    if len(content) > _MAX_CHECKSUM_BYTES or line is None:
+        return [f"{entry.filename}: not one line of sha256sum output for {subject}"]
+    if line["name"] != subject:
+        return [f"{entry.filename}: names {line['name']!r}, not {subject}"]
+    if line["digest"].lower() != digests[subject]:
+        return [f"{entry.filename}: states another SHA-256 than {subject} has"]
+    return []
 
 
 def _inspect_wheel(path: Path) -> Artifact:
@@ -476,6 +577,11 @@ def _inspect_tarball(path: Path) -> Artifact:
                 for name in members
                 if name.count("/") == 1 and name.endswith("/PKG-INFO")
             ]
+            if not info and any(
+                name.count("/") == 1 and name.endswith("/composer.json")
+                for name in members
+            ):
+                return _composer(path, archive, tuple(members))
             if len(info) != 1:
                 raise ArtifactError(
                     f"{path.name}: expected one PKG-INFO, found {len(info)}"
@@ -506,6 +612,36 @@ def _collection(
         else ""
     )
     return Artifact(path, "collection", name, version, description, members)
+
+
+def _composer(
+    path: Path, archive: tarfile.TarFile, members: tuple[str, ...]
+) -> Artifact:
+    """A Composer archive: one directory holding the package and its composer.json.
+
+    Unpacking it must create that directory and nothing beside it, so every
+    member lies below one top directory, which is itself a directory with a
+    name that cannot lead anywhere else, such as ``.`` or ``..`` would.
+    """
+    tops = sorted({name.split("/", 1)[0] for name in members})
+    if len(tops) != 1:
+        shown = ", ".join(repr(top) for top in tops[:5])
+        raise ArtifactError(
+            f"{path.name}: a Composer archive holds one top directory, found "
+            f"{len(tops)}: {shown}"
+        )
+    prefix = tops[0]
+    if not is_archive_prefix(prefix):
+        raise ArtifactError(
+            f"{path.name}: the top directory {prefix!r} is not one safe directory name"
+        )
+    if any(info.name == prefix and not info.isdir() for info in archive.getmembers()):
+        raise ArtifactError(f"{path.name}: {prefix} is not a directory")
+    name, version = read_composer_json(
+        _extract(archive, f"{prefix}/composer.json", path),
+        where=f"{path.name}: {prefix}/composer.json",
+    )
+    return Artifact(path, "composer", name, version, "", members, prefix=prefix)
 
 
 def _extract(archive: tarfile.TarFile, member: str, path: Path) -> bytes:

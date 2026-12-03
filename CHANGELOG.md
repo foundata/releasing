@@ -39,6 +39,27 @@ and the project adheres to
   and asks again for up to a minute while Packagist has not listed the version
   yet; `status` waits as it does for a forge release, and `--no-wait` skips
   both waits.
+- `release build` builds a `composer` package: it packs the members
+  `git archive` exports into `PREFIX-TAG.tar.gz`, every member below `PREFIX/`,
+  and writes `PREFIX-TAG.tar.gz.sha256` beside it in the format of `sha256sum`.
+  `PREFIX` is the part of `composer.json`'s `name` after the slash, or the new
+  `archive-prefix` key, which only this ecosystem accepts and which must be one
+  directory name. The README is not prepared. The same revision packs to the
+  same bytes: every header comes from the commit, not from the machine, its
+  umask or Git's `tar.umask`. The manifest records both files.
+- `release artifacts check` and `manifest` read a Composer archive: one top
+  directory, a `composer.json` naming the package, its version if it states
+  one, and a file name that starts with the directory and ends in the version.
+- `release artifacts verify`, and every command that verifies a manifest
+  before using it, checks that a listed `X.sha256` states the digest of the
+  listed file `X`, by its plain file name.
+- `release verify` with a manifest and `release status --manifest` compare the
+  files attached to a Composer package's forge release with the manifest,
+  digest by digest, since the forge release is where the archive is served.
+- A Composer package's forge release carries its archive, the checksum and
+  the manifest: `release forge release-create` passes all of them to one
+  `gh release create` call, which keeps the release a draft until every file
+  has been uploaded.
 
 
 ## [7.3.1] - 2026-11-29

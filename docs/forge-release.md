@@ -15,6 +15,14 @@ never from a later commit or a working-tree edit. The assets are the
 manifest and the files it names. The write is performed by the forge's own
 command-line tool, `gh` for GitHub.
 
+All assets go to one `gh release create` call. `gh` creates a release with
+assets as a draft, uploads every file and publishes the release only then, and
+it deletes the draft when an upload fails
+([`createRun` in `gh` 2.97.0](https://github.com/cli/cli/blob/v2.97.0/pkg/cmd/release/create/create.go#L497-L563)).
+The entry therefore never appears with a file missing. For a Composer package
+that matters most: its archive and checksum are served by the forge release
+alone, see [Releasing a Composer package](./composer-packages.md).
+
 Relative manifest paths are interpreted from the caller's working directory.
 The original paths are made absolute during planning. Execution stages private,
 digest-checked copies of the manifest and artifacts, so using `--project` from
@@ -62,8 +70,10 @@ and none is read here.
 ## How the forge is asked<a id="how-the-forge-is-asked"></a>
 
 The questions the release steps put to the forge are reads: does a release
-exist for this tag, and which tag is the latest release. `tag create`, `tag
-check`, `tag delete`, `forge release-create`, `status` and `verify` ask them.
+exist for this tag, which files does it carry, and which tag is the latest
+release. `tag create`, `tag check`, `tag delete`, `forge release-create`,
+`status` and `verify` ask them; only `status` and `verify` ask about the files,
+for a Composer package with a manifest.
 A forge meters anonymous requests per address, GitHub at 60 per hour, and an
 office shares one address, so each question is asked the first way that can
 answer:

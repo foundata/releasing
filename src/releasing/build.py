@@ -9,9 +9,16 @@ that export, so the rewritten links ship in the artifacts while the committed
 files stay untouched and no `git restore` is needed afterwards. What the
 export produces is checked and recorded in a manifest, so exactly those bytes
 can be published and later compared with what the index serves.
+
+A Composer package is installed from its repository or from an archive of it,
+so its artifact is the export itself, packed below one directory. Every header
+in that archive comes from the commit, so the same tag packs to the same bytes.
+Packagist renders the README from the repository, so it is not prepared.
 """
 
+import gzip
 import shutil
+import tarfile
 import tempfile
 import tomllib
 from collections.abc import Sequence
@@ -29,7 +36,7 @@ from releasing import (
 )
 from releasing._source_export import BuildError as BuildError
 from releasing._source_export import export as export
-from releasing.config import ReleaseConfig, load_release_config
+from releasing.config import ReleaseConfig, is_archive_prefix, load_release_config
 from releasing.forges import Forge, forge_for
 
 # The name belongs to the module that writes and reads the file; it is kept
@@ -48,6 +55,15 @@ class BuildResult:
     version: str
     prepared: tuple[str, ...]
     local_sources: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class _ComposerArchive:
+    """The archive a Composer package is built into, and what it must state."""
+
+    name: str
+    prefix: str
+    filename: str
 
 
 def local_path_sources(root: Path, config: ReleaseConfig) -> list[str]:
@@ -156,7 +172,8 @@ def build(
     with tempfile.TemporaryDirectory(prefix="releasing-build-") as value:
         workspace = Path(value)
         exported = workspace / "source"
-        export(root, resolved, exported)
+        source = workspace / "source.tar"
+        export(root, resolved, exported, archive=source)
         config = load_release_config(exported)
         if config.ecosystem == "source-repository":
             raise BuildError(
@@ -179,12 +196,25 @@ def build(
         sanity = None
         if config.ecosystem == "ansible-collection":
             sanity = _ansible_sanity.run(root, resolved, workspace, dry_run=dry_run)
-        prepared = prepare_readmes(
-            exported, config, version_string=found, forge=forge_for(config)
-        )
+        composer = None
+        prepared: list[str] = []
+        if config.ecosystem == "composer":
+            composer = _composer_archive(exported, config, found)
+            reporting.phase(
+                "Skipped preparing the README: Packagist renders it from the repository"
+            )
+        else:
+            prepared = prepare_readmes(
+                exported, config, version_string=found, forge=forge_for(config)
+            )
         staged = workspace / "artifacts"
         staged.mkdir()
-        files = _build_artifacts(exported, config, staged, dry_run=dry_run)
+        if composer is None:
+            files = _build_artifacts(exported, config, staged, dry_run=dry_run)
+        else:
+            files = _build_composer(
+                root, resolved, source, composer, staged, dry_run=dry_run
+            )
         produced: tuple[Path, ...] = ()
         if dry_run:
             reporting.phase(
@@ -193,14 +223,27 @@ def build(
             )
         else:
             inspected = [artifacts.inspect(path) for path in files]
-            names = tuple(version.project_names(exported, config).values())
+            names = (
+                tuple(version.project_names(exported, config).values())
+                if composer is None
+                else (composer.name,)
+            )
             reporting.phase(f"Checking {len(files)} built file(s)")
             problems = artifacts.check(inspected, version=found, names=names)
+            if composer is not None:
+                problems.extend(
+                    f"{artifact.path.name}: unpacks to {artifact.prefix}/, "
+                    f"not {composer.prefix}/"
+                    for artifact in inspected
+                    if artifact.prefix != composer.prefix
+                )
             if problems:
                 raise BuildError(
                     "the built distributions are not publishable:\n  "
                     + "\n  ".join(problems)
                 )
+            if composer is not None:
+                files = [*files, _write_checksum(files[0])]
             manifest = artifacts.build_manifest(
                 files,
                 repository=config.repository,
@@ -238,6 +281,137 @@ def _build_artifacts(
     if config.ecosystem == "ansible-collection":
         return _build_collection(exported, staged, dry_run=dry_run)
     raise BuildError(f"the {config.ecosystem} ecosystem builds no artifacts")
+
+
+def _composer_archive(
+    exported: Path, config: ReleaseConfig, found: str
+) -> _ComposerArchive:
+    """Name the archive after the package composer.json names at this revision.
+
+    The directory is ``archive-prefix`` or, by default, the part of the
+    package name after the slash, which Composer's naming rule keeps to one
+    safe path component; the file is that directory and the release tag.
+    """
+    try:
+        name, _ = artifacts.read_composer_json(
+            _read(exported / "composer.json"), where="composer.json"
+        )
+    except artifacts.ArtifactError as exc:
+        raise BuildError(str(exc)) from exc
+    prefix = config.archive_prefix or name.partition("/")[2]
+    tag = config.tag(found)
+    filename = f"{prefix}-{tag}.tar.gz"
+    if not is_archive_prefix(prefix) or "/" in filename or "\\" in filename:
+        raise BuildError(f"{filename!r} cannot name the archive of {name} {found}")
+    return _ComposerArchive(name, prefix, filename)
+
+
+def _build_composer(
+    root: Path,
+    revision: str,
+    source: Path,
+    composer: _ComposerArchive,
+    staged: Path,
+    *,
+    dry_run: bool = False,
+) -> list[Path]:
+    """Pack the tar ``git archive`` wrote for ``revision`` into the release archive."""
+    if dry_run:
+        reporting.phase(
+            f"Would pack {revision[:12]} below {composer.prefix}/ into "
+            f"{composer.filename}"
+        )
+        return []
+    # git archive dates every member by the committer, so the archive does too.
+    mtime = int(
+        processes.git(
+            root, "log", "-1", "--no-show-signature", "--format=%ct", revision
+        ).strip()
+    )
+    target = staged / composer.filename
+    _pack(source, target, prefix=composer.prefix, revision=revision, mtime=mtime)
+    reporting.phase(
+        f"Built {composer.filename} from {revision[:12]} below {composer.prefix}/"
+    )
+    return [target]
+
+
+def _pack(
+    source: Path, target: Path, *, prefix: str, revision: str, mtime: int
+) -> None:
+    """Write the members of an exported tar below ``prefix`` into a ``.tar.gz``.
+
+    No header in it comes from this machine or its Git configuration: members
+    keep the order git archive wrote them in, every header carries the commit
+    time, owner root with id 0 and the modes git archive writes by default, and
+    a global header records the commit as git archive's does. The gzip header
+    names no file and carries the commit time. The same revision therefore
+    packs to the same bytes, given the same zlib.
+    """
+    try:
+        with (
+            tarfile.open(source, mode="r:") as exported,
+            target.open("xb") as raw,
+            gzip.GzipFile(
+                filename="", mode="wb", fileobj=raw, mtime=mtime
+            ) as compressed,
+            tarfile.open(
+                fileobj=compressed,
+                mode="w",
+                format=tarfile.PAX_FORMAT,
+                pax_headers={"comment": revision},
+            ) as packed,
+        ):
+            packed.addfile(_header(prefix, mtime=mtime))
+            for member in exported:
+                name = f"{prefix}/{member.name}"
+                if member.isdir():
+                    packed.addfile(_header(name, mtime=mtime))
+                elif member.isfile():
+                    packed.addfile(
+                        _header(
+                            name,
+                            mtime=mtime,
+                            size=member.size,
+                            executable=bool(member.mode & 0o100),
+                        ),
+                        exported.extractfile(member),
+                    )
+                else:
+                    raise BuildError(
+                        f"{member.name}: a Composer archive holds regular files and "
+                        "directories only, not links or special files"
+                    )
+    except (OSError, tarfile.TarError) as exc:
+        raise BuildError(f"cannot write {target.name}: {exc}") from exc
+
+
+def _header(
+    name: str, *, mtime: int, size: int | None = None, executable: bool = False
+) -> tarfile.TarInfo:
+    """A member header that depends on nothing but its arguments.
+
+    ``size`` None makes a directory. The modes are those git archive writes
+    with its default ``tar.umask`` of 0002, whatever the configuration says.
+    """
+    info = tarfile.TarInfo(name)
+    info.type = tarfile.DIRTYPE if size is None else tarfile.REGTYPE
+    info.size = size or 0
+    info.mode = 0o775 if size is None or executable else 0o664
+    info.mtime = mtime
+    info.uid = info.gid = 0
+    info.uname = info.gname = "root"
+    return info
+
+
+def _write_checksum(archive: Path) -> Path:
+    """Write ``ARCHIVE.sha256`` beside the archive, as ``sha256sum`` would."""
+    checksum = archive.with_name(archive.name + artifacts.CHECKSUM_SUFFIX)
+    try:
+        checksum.write_bytes(artifacts.checksum_text(archive).encode("utf-8"))
+    except OSError as exc:
+        raise BuildError(f"cannot write {checksum.name}: {exc}") from exc
+    return checksum
 
 
 def _build_python(exported: Path, staged: Path, *, dry_run: bool = False) -> list[Path]:

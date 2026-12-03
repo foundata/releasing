@@ -421,6 +421,11 @@ def _run_config_check(args: argparse.Namespace) -> int:
         )
     )
     print(f"allowed attribution: {', '.join(loaded.allowed_attribution) or 'none'}")
+    if loaded.ecosystem == "composer":
+        print(
+            "archive prefix: "
+            + (loaded.archive_prefix or "the name after the slash in composer.json")
+        )
     for readme in loaded.readmes:
         diagrams = (
             f", Mermaid images from {readme.kroki_url}"
@@ -943,7 +948,8 @@ def _verify_packagist(
 
     Packagist reads the repository, so the tag is what it must agree with. A
     manifest is optional and names the version; the revision it records must
-    then be the tag's too.
+    then be the tag's too, and the forge release, which serves the archive
+    built from it, must carry exactly its files.
     """
     manifest = (
         None
@@ -965,6 +971,8 @@ def _verify_packagist(
             f"{revision[:12]}"
         )
     verify.check_packagist(loaded.root, revision, found)
+    if manifest is not None:
+        verify.check_forge_assets(forge, tag_name, manifest)
     return found
 
 
@@ -1191,7 +1199,10 @@ def _add_artifact_arguments(parser: argparse.ArgumentParser) -> None:
         help="the version to expect (default: the project's version sites)",
     )
     parser.add_argument(
-        "files", nargs="+", type=Path, help="wheels, sdists or collection tarballs"
+        "files",
+        nargs="+",
+        type=Path,
+        help="wheels, sdists, collection tarballs or Composer archives",
     )
 
 

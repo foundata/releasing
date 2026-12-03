@@ -24,6 +24,10 @@ INDEXES = ("pypi", "galaxy", "packagist", "none")
 ECOSYSTEMS = ("python", "ansible-collection", "composer", "source-repository")
 CHANGELOG_FORMATS = ("keep-a-changelog", "antsibull")
 _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
+# One directory name that is the same on every platform and cannot climb out:
+# no separator, no "." or "..", and no dot or hyphen at either end, since
+# Windows drops a trailing dot.
+_ARCHIVE_PREFIX = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
 _ECOSYSTEM_DEFAULTS: dict[str, dict[str, object]] = {
     "python": {"index": "pypi", "version-files": ["pyproject.toml"]},
     "ansible-collection": {
@@ -51,6 +55,7 @@ _KEYS = frozenset(
         "dependency-pins",
         "readmes",
         "allowed-attribution",
+        "archive-prefix",
     }
 )
 _README_KEYS = frozenset(
@@ -109,6 +114,8 @@ class ReleaseConfig:
     dependency_pins: tuple[DependencyPin, ...] = ()
     allowed_attribution: tuple[str, ...] = ()
     readmes: tuple[ReadmeConfig, ...] = field(default_factory=lambda: (ReadmeConfig(),))
+    # None takes the directory from composer.json's name at the built revision.
+    archive_prefix: str | None = None
 
     @property
     def owner(self) -> str:
@@ -224,6 +231,18 @@ def load_release_config(root: Path, *, check_files: bool = True) -> ReleaseConfi
     )
     if not readmes:
         raise ConfigError(f"{where}readmes must not be empty; omit it for the default")
+    archive_prefix = _optional(raw, "archive-prefix", where)
+    if archive_prefix is not None:
+        if ecosystem != "composer":
+            raise ConfigError(
+                f'{where}archive-prefix applies only to ecosystem = "composer"'
+            )
+        if not is_archive_prefix(archive_prefix):
+            raise ConfigError(
+                f"{where}archive-prefix must be one directory name of letters, "
+                "digits, '.', '_' and '-' that starts and ends with a letter or "
+                f"digit: {archive_prefix!r}"
+            )
     config = ReleaseConfig(
         root=root,
         source=source,
@@ -238,10 +257,21 @@ def load_release_config(root: Path, *, check_files: bool = True) -> ReleaseConfi
         dependency_pins=pins,
         allowed_attribution=allowed_attribution,
         readmes=readmes,
+        archive_prefix=archive_prefix,
     )
     if check_files:
         _check_files(config)
     return config
+
+
+def is_archive_prefix(value: str) -> bool:
+    """Whether ``value`` can be the one directory a Composer archive unpacks to.
+
+    It must be a single path component that names the same directory on every
+    platform: letters, digits, ``.``, ``_`` and ``-``, starting and ending with
+    a letter or digit, so neither ``..`` nor a separator can lead outside it.
+    """
+    return _ARCHIVE_PREFIX.fullmatch(value) is not None
 
 
 def _allowed_attribution(raw: Mapping[str, object], where: str) -> tuple[str, ...]:

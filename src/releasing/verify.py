@@ -15,7 +15,10 @@ Packagist serves no file of its own either: it reads the repository at the
 tag. Its question is whether it lists the version at the commit the release
 tag names, under the package name composer.json states at that commit. A
 version Packagist has not listed yet is asked for again for about a minute,
-because it reads the repository after the notification, not during it.
+because it reads the repository after the notification, not during it. The
+archive built for a Composer package is served by the forge release instead,
+so with a manifest the question for the forge becomes whether that release
+carries exactly the validated files.
 """
 
 import json
@@ -25,18 +28,15 @@ from pathlib import Path
 from time import sleep
 
 from releasing import fetch, forge_api, processes, reporting
-from releasing.artifacts import Manifest, ManifestEntry
+from releasing.artifacts import COMPOSER_NAME, MANIFEST, Manifest, ManifestEntry
 from releasing.forges import Forge
 
 PACKAGIST_METADATA = "https://repo.packagist.org/p2/{name}.json"
 PACKAGIST_RETRIES = 6
 PACKAGIST_RETRY_DELAY = 10.0
 _PACKAGIST_SUBMIT = "https://packagist.org/packages/submit"
-# Composer's rule for a package name, from its composer.json schema, written
-# with a mandatory separator between runs so that matching cannot backtrack.
-_COMPOSER_NAME = re.compile(
-    r"[a-z0-9]+(?:[_.-][a-z0-9]+)*/[a-z0-9]+(?:(?:[_.]|-{1,2})[a-z0-9]+)*"
-)
+# How GitHub states a release asset's digest.
+_GITHUB_DIGEST = re.compile(r"sha256:([0-9a-fA-F]{64})")
 # Composer 2 metadata lists each version as the change from the one before it.
 _MINIFIED = "composer/2.0"
 _UNSET = "__unset"
@@ -138,6 +138,26 @@ def check_packagist(
     return listed
 
 
+def check_forge_assets(forge: Forge, tag: str, manifest: Manifest) -> None:
+    """Verify that the forge release for ``tag`` carries exactly the manifest's files.
+
+    For a Composer package the forge release is the only place that serves
+    the built archive, so it takes the place of an index's file list.
+    """
+    attached = forge_assets(forge, tag)
+    if attached is None:
+        raise VerificationError(f"{forge.name} has no release for {tag}")
+    problems = compare_forge_assets(manifest, attached)
+    if problems:
+        raise VerificationError(
+            f"the {forge.name} release {tag} carries other files than were "
+            "validated:\n  " + "\n  ".join(problems)
+        )
+    reporting.phase(
+        f"Verified the {forge.name} release {tag} carries the validated files"
+    )
+
+
 def check_latest(forge: Forge, tag: str) -> None:
     """Verify that the forge reports ``tag`` as its latest release."""
     latest = latest_tag(forge)
@@ -185,6 +205,56 @@ def galaxy_files(name: str, version: str) -> list[IndexFile]:
     return [IndexFile(filename, digest)]
 
 
+def forge_assets(forge: Forge, tag: str) -> list[IndexFile] | None:
+    """The files attached to the forge release for ``tag``, or None without one.
+
+    GitHub states each file's digest as ``sha256:HEX``, and null for a file it
+    has none for, such as one uploaded before it began to; such a file comes
+    back with an empty ``sha256``.
+    """
+    # forge_api owns how the forge is asked, with which login; it has no
+    # question for the assets yet, so the release document is fetched here.
+    document = forge_api._request(forge, forge.release_by_tag_path(tag))
+    if document is None:
+        return None
+    url = forge.release_by_tag_url(tag)
+    assets = document.get("assets") if isinstance(document, dict) else None
+    if not isinstance(assets, list):
+        raise VerificationError(f"{url}: the release lists no assets")
+    files = []
+    for asset in assets:
+        name = asset.get("name") if isinstance(asset, dict) else None
+        if not isinstance(name, str) or not name:
+            raise VerificationError(f"{url}: an asset has no name")
+        digest = asset.get("digest")
+        found = _GITHUB_DIGEST.fullmatch(digest) if isinstance(digest, str) else None
+        files.append(IndexFile(name, "" if found is None else found[1].lower()))
+    return files
+
+
+def compare_forge_assets(manifest: Manifest, attached: list[IndexFile]) -> list[str]:
+    """Every manifest file the release lacks or carries with another digest.
+
+    The manifest itself is attached beside its files and is not compared; any
+    other file the manifest does not name is reported.
+    """
+    carried = {item.filename: item.sha256 for item in attached}
+    problems = []
+    for entry in manifest.artifacts:
+        if entry.filename not in carried:
+            problems.append(f"{entry.filename}: not attached")
+        elif not carried[entry.filename]:
+            problems.append(f"{entry.filename}: the forge reports no SHA-256")
+        elif carried[entry.filename] != entry.sha256:
+            problems.append(
+                f"{entry.filename}: attached digest differs from the validated file"
+            )
+    listed = {entry.filename for entry in manifest.artifacts} | {MANIFEST}
+    for filename in sorted(set(carried) - listed):
+        problems.append(f"{filename}: attached but not in the manifest")
+    return problems
+
+
 def composer_name(root: Path, revision: str) -> str:
     """The package name composer.json states at ``revision``.
 
@@ -202,7 +272,7 @@ def composer_name(root: Path, revision: str) -> str:
     except ValueError as exc:
         raise VerificationError(f"{where} is not valid JSON: {exc}") from exc
     name = document.get("name") if isinstance(document, dict) else None
-    if not isinstance(name, str) or not _COMPOSER_NAME.fullmatch(name):
+    if not isinstance(name, str) or not COMPOSER_NAME.fullmatch(name):
         raise VerificationError(f"{where} states no package name as vendor/name")
     return name
 
@@ -219,7 +289,7 @@ def packagist_reference(
     because a package is submitted by hand rather than appearing on its own;
     any other failure stops at once too.
     """
-    if not _COMPOSER_NAME.fullmatch(name):
+    if not COMPOSER_NAME.fullmatch(name):
         raise VerificationError(f"not a Composer package name: {name!r}")
     attempt = 0
     while True:

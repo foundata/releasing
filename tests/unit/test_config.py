@@ -196,6 +196,64 @@ def test_a_composer_package_is_announced_to_packagist(tmp_path: Path) -> None:
         load_release_config(root)
 
 
+def composer(tmp_path: Path, declaration: str = "") -> Path:
+    root = project(
+        tmp_path,
+        'repository = "foundata/roundcube-plugin-identity-from-directory"\n'
+        'ecosystem = "composer"\n' + declaration,
+        standalone="releasing.toml",
+    )
+    (root / "composer.json").write_text(
+        '{"name": "foundata/identity_from_directory", "version": "v2.2.1"}\n',
+        encoding="utf-8",
+    )
+    return root
+
+
+def test_the_archive_prefix_follows_composer_json_unless_declared(
+    tmp_path: Path,
+) -> None:
+    # None leaves the directory to the build, which reads composer.json at
+    # the revision it packs.
+    assert load_release_config(composer(tmp_path)).archive_prefix is None
+    declared = composer(tmp_path, 'archive-prefix = "identity.from-directory_2"\n')
+    assert load_release_config(declared).archive_prefix == "identity.from-directory_2"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        " ",
+        ".",
+        "..",
+        "a/b",
+        "../a",
+        "a\\b",
+        ".hidden",
+        "-option",
+        "trailing.",
+        "trailing-",
+        "with space",
+        "caf\u00e9",
+        "C:",
+    ],
+)
+def test_an_archive_prefix_that_is_not_one_safe_directory_is_refused(
+    tmp_path: Path, value: str
+) -> None:
+    root = composer(tmp_path, f"archive-prefix = {value!r}\n".replace("'", '"'))
+    with pytest.raises(ConfigError, match="archive-prefix must"):
+        load_release_config(root)
+
+
+def test_an_archive_prefix_belongs_to_the_composer_ecosystem(tmp_path: Path) -> None:
+    root = project(
+        tmp_path, 'repository = "foundata/example"\narchive-prefix = "example"\n'
+    )
+    with pytest.raises(ConfigError, match='only to ecosystem = "composer"'):
+        load_release_config(root)
+
+
 def test_the_former_hugo_ecosystem_is_named_a_source_repository(
     tmp_path: Path,
 ) -> None:

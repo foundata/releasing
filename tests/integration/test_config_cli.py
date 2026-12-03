@@ -102,3 +102,32 @@ def test_config_check_fails_with_a_reason_and_no_traceback(tmp_path: Path) -> No
     assert result.stdout == b""
     assert b"absent.py" in result.stderr
     assert b"Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "declaration, shown",
+    [
+        ("", "the name after the slash in composer.json"),
+        ('archive-prefix = "identity-plugin"\n', "identity-plugin"),
+    ],
+)
+def test_config_check_reports_the_archive_prefix_of_a_composer_package(
+    tmp_path: Path, declaration: str, shown: str
+) -> None:
+    (tmp_path / "README.md").write_text("# x\n", encoding="utf-8")
+    (tmp_path / "CHANGELOG.md").write_text("# Changelog\n", encoding="utf-8")
+    (tmp_path / "composer.json").write_text(
+        '{"name": "foundata/identity_from_directory", "version": "v2.2.1"}\n',
+        encoding="utf-8",
+    )
+    (tmp_path / ".releasing.toml").write_text(
+        'repository = "foundata/roundcube-plugin-identity-from-directory"\n'
+        'ecosystem = "composer"\n' + declaration,
+        encoding="utf-8",
+    )
+
+    result = invoke(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert "ecosystem: composer, index: packagist\n" in captured(result.stdout)
+    assert f"archive prefix: {shown}\n" in captured(result.stdout)

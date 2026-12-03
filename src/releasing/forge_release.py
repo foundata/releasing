@@ -7,6 +7,10 @@ manifest's files, so the release entry cannot drift from what was written and
 what was validated. The write itself is delegated to the forge's command-line
 tool, which already owns an authenticated session. This module never holds a
 credential that can write to a repository.
+
+All assets go to the tool in one call. ``gh`` creates such a release as a
+draft, uploads every file and publishes it only then, deleting the draft when
+an upload fails, so the entry never appears with files missing.
 """
 
 import hashlib
@@ -151,7 +155,13 @@ def execute(root: Path, prepared: ReleasePlan, *, dry_run: bool = False) -> str:
 def _command(
     prepared: ReleasePlan, notes_file: Path, assets: tuple[Path, ...]
 ) -> list[str]:
-    """The release invocation, shared by execution and its dry-run narration."""
+    """The release invocation, shared by execution and its dry-run narration.
+
+    Every asset is an argument of the one call. gh then creates the release as
+    a draft, uploads the assets and publishes it, and deletes the draft when
+    an upload fails: see createRun in pkg/cmd/release/create/create.go of
+    https://github.com/cli/cli (v2.97.0, commit 55dbb4dc6b7e, lines 497-563).
+    """
     return [
         str(processes.executable(prepared.tool)),
         "release",

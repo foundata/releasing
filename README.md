@@ -109,7 +109,8 @@ and explicit-version artifact operations also work independently; see
 - `release verify`: check that the index serves the validated files and the
   forge reports the tag as latest. For PyPI, also check that an isolated install
   reports the version. For a project that publishes no artifact, check the
-  remote release tag and the forge's latest release. See
+  remote release tag and the forge's latest release. For Packagist, check the
+  commit it lists for the tag and the files the forge release carries. See
   [Verifying a published release](./docs/verify.md).
 - `release artifacts check`, `manifest` and `verify`: distributions carry
   the right version, a description without relative links and no litter; their
@@ -129,7 +130,8 @@ and explicit-version artifact operations also work independently; see
 
 The end-to-end order is in
 [Releasing a Python package](./docs/python-packages.md),
-[Releasing an Ansible collection](./docs/ansible-collections.md) and
+[Releasing an Ansible collection](./docs/ansible-collections.md),
+[Releasing a Composer package](./docs/composer-packages.md) and
 [Releasing a source repository](./docs/source-repositories.md).
 
 

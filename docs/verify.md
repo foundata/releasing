@@ -73,8 +73,8 @@ anonymous, in that order; see
 Packagist serves no file of its own: it reads the repository at the tag. For
 `index = "packagist"` the command checks that the release tag is published as
 for [a release that is a tag](#a-release-that-is-a-tag), that Packagist lists
-the version at the commit that tag names, and that the forge reports the tag
-as latest.
+the version at the commit that tag names, that the forge release carries the
+files a given manifest records, and that the forge reports the tag as latest.
 
 ```sh
 release verify --version "${version}"
@@ -101,3 +101,18 @@ The manifest is optional here. It names the version, and the revision it
 records must be the tag's commit. Without a manifest, `--version` names the
 version, and without either, the version sites do. `--distribution` and
 `--no-install` do not apply.
+
+With a manifest, the forge release has to carry the files it records, because
+the forge release is what serves the archive
+[`release build`](./build.md#composer-archives) made. Every file the manifest
+names must be attached with the same SHA-256, which GitHub reports per asset,
+and no other file may be attached beside them and the manifest itself. This
+runs after the Packagist check and before the latest-release check:
+
+```text
+» GET https://api.github.com/repos/OWNER/NAME/releases/tags/v2.3.0 → 200
+» Verified the github release v2.3.0 carries the validated files
+```
+
+An asset GitHub reports no digest for, as for files uploaded before it began
+to record them, fails the check rather than passing unverified.

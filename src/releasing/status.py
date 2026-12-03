@@ -78,7 +78,9 @@ def collect(
 
     Retry a missing forge release only when every other step is complete and
     ``wait_for_forge`` is true. A version Packagist does not list yet is
-    retried under the same condition, judged by the steps before it.
+    retried under the same condition, judged by the steps before it. For a
+    Composer package the forge release serves the built archive, so with a
+    manifest its files are compared with the manifest too.
     """
     tag = config.tag(version_string)
     steps = [_changelog_step(root, config, forge, version_string)]
@@ -132,7 +134,14 @@ def collect(
             retries=_retries(steps, wait=wait_for_forge),
         )
     )
-    steps.append(_forge_step(forge, tag, retries=_retries(steps, wait=wait_for_forge)))
+    steps.append(
+        _forge_step(
+            forge,
+            tag,
+            retries=_retries(steps, wait=wait_for_forge),
+            manifest=manifest if config.ecosystem == "composer" else None,
+        )
+    )
     return Status(version_string, tag, tuple(steps))
 
 
@@ -310,7 +319,9 @@ def _packagist_step(
     )
 
 
-def _forge_step(forge: Forge, tag: str, *, retries: int) -> Step:
+def _forge_step(
+    forge: Forge, tag: str, *, retries: int, manifest: Manifest | None = None
+) -> Step:
     for attempt in range(retries + 1):
         if attempt:
             reporting.phase(
@@ -319,14 +330,37 @@ def _forge_step(forge: Forge, tag: str, *, retries: int) -> Step:
             )
             sleep(_RETRY_DELAY)
         try:
-            exists = forge_api.release_exists(forge, tag)
-        except forge_api.ForgeError as exc:
+            found = _forge_release(forge, tag, manifest)
+        except (forge_api.ForgeError, verify.VerificationError) as exc:
             return Step("forge release", UNKNOWN, str(exc))
-        if exists:
-            return Step("forge release", OK, f"{forge.name} has a release for {tag}")
+        if found is not None:
+            return found
     detail = (
         f"{forge.name} release for {tag} is not visible after {retries + 1} checks"
         if retries
         else f"{forge.name} has no release for {tag}"
     )
     return Step("forge release", PENDING, detail)
+
+
+def _forge_release(forge: Forge, tag: str, manifest: Manifest | None) -> Step | None:
+    """The step for the release the forge has for ``tag``; None while it has none.
+
+    With a manifest, the release must carry exactly its files, because it is
+    where they are served.
+    """
+    if manifest is None:
+        if not forge_api.release_exists(forge, tag):
+            return None
+        return Step("forge release", OK, f"{forge.name} has a release for {tag}")
+    attached = verify.forge_assets(forge, tag)
+    if attached is None:
+        return None
+    problems = verify.compare_forge_assets(manifest, attached)
+    if problems:
+        return Step("forge release", PROBLEM, "; ".join(problems))
+    return Step(
+        "forge release",
+        OK,
+        f"{forge.name} has a release for {tag} with the validated files",
+    )
