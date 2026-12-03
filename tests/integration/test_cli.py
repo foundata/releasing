@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+import releasing
 from releasing import cli
 from tests.support import POSIX_ONLY, ROOT, captured
 
@@ -606,3 +607,12 @@ def test_cli_absolute_anchors_use_the_ref_and_source_path(tmp_path: Path) -> Non
         b"[Usage](https://github.com/foundata/example/blob/refs/tags/v1.0.0/"
         b"docs/guide.md#usage)\n"
     )
+
+
+def test_version_prints_the_installed_release_command(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as finished:
+        cli.main(["--version"])
+    assert finished.value.code == 0
+    assert capsys.readouterr().out == f"release {releasing.__version__}\n"

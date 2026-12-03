@@ -19,6 +19,7 @@ from typing import cast
 from urllib.parse import quote
 
 from releasing import (
+    __version__,
     antsibull,
     artifacts,
     attribution,
@@ -1369,6 +1370,12 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the `release` parser with every subcommand registered."""
     parser = argparse.ArgumentParser(
         prog="release", description="Prepare, check and verify software releases."
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+        help="print the installed version of release and exit",
     )
     parser.add_argument(
         "-q",
