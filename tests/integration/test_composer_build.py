@@ -219,6 +219,31 @@ def test_the_archive_carries_nothing_from_the_machine_that_packed_it(
         assert stream.read().endswith(b"\0" * 1024)
 
 
+@POSIX_ONLY
+def test_a_tar_umask_that_masks_the_owner_keeps_the_executable_bit(
+    plugin: Path, tmp_path: Path
+) -> None:
+    # git archive writes (0777 or 0666) & ~tar.umask, so a tar.umask with the
+    # 0100 bit would leave nothing that tells an executable apart.
+    first = tmp_path / "first"
+    assert release(plugin, "build", "--out", str(first)).returncode == 0
+    configuration = tmp_path / "gitconfig"
+    write_lf(configuration, "[tar]\n\tumask = 0177\n")
+    second = tmp_path / "second"
+    result = release(
+        plugin,
+        "build",
+        "--out",
+        str(second),
+        env={"GIT_CONFIG_GLOBAL": str(configuration)},
+    )
+    assert result.returncode == 0, result.stderr
+
+    with tarfile.open(second / ARCHIVE) as stream:
+        assert stream.getmember(f"{PREFIX}/bin/tool.sh").mode == 0o775
+    assert (first / ARCHIVE).read_bytes() == (second / ARCHIVE).read_bytes()
+
+
 @pytest.mark.parametrize(
     "name, declaration",
     [

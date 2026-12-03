@@ -58,6 +58,8 @@ def archive_git(
             "core.eol=lf",
             "-c",
             f"core.attributesFile={os.devnull}",
+            "-c",
+            "tar.umask=0002",
             "archive",
             "--format=tar",
             "revision",

@@ -50,6 +50,9 @@ def export(
         # names or Git's default for it and in the system-wide file: an
         # export-ignore there would drop files from the artifact.
         # $GIT_DIR/info/attributes still applies; Git has no switch for it.
+        # tar.umask decides the modes git archive writes, and one that masks
+        # the owner's execute bit makes an executable an ordinary file; Git's
+        # default 0002 keeps every bit a member's mode is told apart by.
         processes.git(
             root,
             "-c",
@@ -58,6 +61,8 @@ def export(
             "core.eol=lf",
             "-c",
             f"core.attributesFile={os.devnull}",
+            "-c",
+            "tar.umask=0002",
             "archive",
             "--format=tar",
             revision,
