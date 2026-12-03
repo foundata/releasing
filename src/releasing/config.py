@@ -371,6 +371,12 @@ def _contents(
     if committed is not None:
         return committed.get(name)
     path = root / name
+    if path.is_symlink():
+        # As for the commit: the release follows its own file, not one a link
+        # names, which may lie outside the repository.
+        raise ConfigError(
+            f"{path} is a symbolic link; the release declaration must be a regular file"
+        )
     if not path.is_file():
         return None
     try:

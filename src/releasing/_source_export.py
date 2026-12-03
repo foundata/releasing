@@ -11,6 +11,7 @@ from releasing import processes, reporting
 from releasing.config import (
     PYPROJECT,
     STANDALONES,
+    ConfigError,
     ReleaseConfig,
     load_release_config,
 )
@@ -103,11 +104,13 @@ def committed_config(root: Path, revision: str, exported: Path) -> ReleaseConfig
             if kind != "blob" or name not in names:
                 continue
             if mode == _SYMLINK:
-                # The export holds the link and the file it names, unless
-                # export-ignore left either out; read it there as before.
-                if (exported / name).is_file():
-                    committed[name] = (exported / name).read_bytes()
-                continue
+                # A link may name a file outside the revision, even outside
+                # the repository, and the release would follow whatever it
+                # holds; the declaration must be the commit's own file.
+                raise ConfigError(
+                    f"{name} at {revision[:12]} is a symbolic link; the release "
+                    "declaration must be a regular file"
+                )
             processes.git(root, "cat-file", "blob", identifier, stdout=blob)
             committed[name] = blob.read_bytes()
     return load_release_config(exported, committed=committed)

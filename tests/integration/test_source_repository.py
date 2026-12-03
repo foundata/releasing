@@ -161,9 +161,11 @@ def test_a_declaration_kept_out_of_archives_still_declares_the_release(
 
 
 @POSIX_ONLY
-def test_a_declaration_linked_to_another_file_still_declares_the_release(
+def test_a_declaration_linked_to_another_file_is_refused(
     repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    # The link could name a file outside the revision, even outside the
+    # repository, and the release would follow it.
     (repository / "config").mkdir()
     git(repository, "mv", ".releasing.toml", "config/releasing.toml")
     (repository / ".releasing.toml").symlink_to("config/releasing.toml")
@@ -171,8 +173,10 @@ def test_a_declaration_linked_to_another_file_still_declares_the_release(
     git(repository, "commit", "-q", "-m", "repository: link the declaration")
     git(repository, "push", "-q", "origin", "main")
 
-    assert run(repository, "tag", "create", "2.7.0", "--offline") == 0
-    assert capsys.readouterr().out == "v2.7.0\n"
+    assert run(repository, "config", "check") == 1
+    assert "is a symbolic link" in capsys.readouterr().err
+    assert run(repository, "tag", "create", "2.7.0", "--offline") == 1
+    assert "is a symbolic link" in capsys.readouterr().err
 
 
 def test_a_declaration_missing_from_the_revision_is_still_reported(

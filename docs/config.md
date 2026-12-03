@@ -25,6 +25,10 @@ itself. `export-ignore` in `.gitattributes` may therefore keep the
 declaration file out of archives, together with the other repository
 mechanics; the files the declaration names are still checked in the export.
 
+The declaration must be a regular file, in the working tree and in the commit.
+A symbolic link is refused: it may name a file outside the revision, even
+outside the repository, and the release would follow whatever that file holds.
+
 `markdown prepare` and `artifacts verify` run without a declaration.
 `artifacts check` and `artifacts manifest` load it only when `--version` is
 omitted; supplying that option makes the artifact operations independent of
