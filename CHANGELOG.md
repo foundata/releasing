@@ -63,19 +63,22 @@ and the project adheres to
   the manifest: `release forge release-create` passes all of them to one
   `gh release create` call, which keeps the release a draft until every file
   has been uploaded.
-- The optional `contact` key of the release declaration names one mail
-  address. Every HTTP request `release` makes for the project, to PyPI,
-  Ansible Galaxy, Packagist, the GitHub API and Quay, then carries it in its
+- The optional `contact` key of the release declaration names one mail address.
+  Every HTTP request `release` makes itself for the project, to PyPI, Ansible
+  Galaxy, Packagist, the GitHub API and Quay, then carries it in its
   `User-Agent` as `(mailto=ADDRESS)`, the form Packagist's API documentation
-  asks for. Anything but a single plain address is refused. Without the key,
-  no address is sent. `release config check` prints it, and
-  `release quay description-set` takes it from the repository's declaration
-  when there is one.
+  asks for. Requests that `gh`, `uv`, `ansible-galaxy` or `git` make carry their
+  own `User-Agent` and no address. Anything but a single plain address is
+  refused. Without the key, no address is sent. `release config check` prints
+  it, and `release quay description-set` takes it from the repository's
+  declaration when there is one.
 
 ### Changed
 
 - The `User-Agent` of every HTTP request `release` makes names the installed
   version, `foundata-releasing/X.Y.Z` instead of `foundata-releasing`.
+  `releasing.fetch.USER_AGENT` is replaced by `releasing.fetch.user_agent()`,
+  which takes the project's contact address.
 
 ### Fixed
 
