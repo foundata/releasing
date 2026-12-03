@@ -251,6 +251,7 @@ def _notify_packagist(
         with urllib.request.urlopen(request, timeout=fetch.TIMEOUT) as response:
             content = response.read(_MAX_ANSWER_BYTES + 1)
             status = response.status
+            answered = response.url
     except urllib.error.HTTPError as exc:
         reason = _packagist_reason(exc, credential)
         exc.close()
@@ -265,6 +266,14 @@ def _notify_packagist(
             "notification may have arrived, and sending it again is harmless"
         ) from exc
     reporting.request("POST", PACKAGIST_API, status)
+    if answered != PACKAGIST_API:
+        # urllib follows a 301, 302 or 303 with a GET that carries neither the
+        # body nor the credential, so the answer is about another request.
+        raise PublishError(
+            f"{PACKAGIST_API}: Packagist redirected the notification to "
+            f"{answered}, whose answer confirms nothing; the notification may "
+            "not have arrived"
+        )
     try:
         answer = json.loads(content.decode("utf-8"))
     except ValueError:

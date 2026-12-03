@@ -55,6 +55,7 @@ CHANGELOG = f"""# Changelog
 
 class Response(io.BytesIO):
     status = 200
+    url = API
 
     @override
     def __enter__(self) -> "Response":

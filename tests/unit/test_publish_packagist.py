@@ -27,6 +27,7 @@ PLAN = publish.PublishPlan(
 
 class Response(io.BytesIO):
     status = 202
+    url = API
 
     @override
     def __enter__(self) -> "Response":
@@ -53,6 +54,8 @@ class FakePackagist:
         self.status = status
         self.body = {"status": "success", "jobs": ["1a2b3c"]} if body is None else body
         self.unreachable = unreachable
+        # Where urllib's redirect handling ended up; Packagist itself by default.
+        self.answered_by = API
         self.requests: list[urllib.request.Request] = []
 
     def __call__(self, request: urllib.request.Request, timeout: float = 0) -> Response:
@@ -66,6 +69,7 @@ class FakePackagist:
             )
         response = Response(payload)
         response.status = self.status
+        response.url = self.answered_by
         return response
 
 
@@ -205,6 +209,18 @@ def test_a_token_across_the_length_limit_of_the_reason_is_redacted(
     with pytest.raises(publish.PublishError) as refused:
         publish.execute(PLAN, environ=environ(token_file))
     assert TOKEN[:6] not in exposed(refused.value)
+
+
+def test_an_answer_from_where_a_redirect_led_confirms_nothing(
+    token_file: Path, packagist: FakePackagist
+) -> None:
+    # urllib follows a 302 to a POST with a GET elsewhere, without the body and
+    # without the unredirected credential; that answer is not Packagist's.
+    packagist.answered_by = "https://example.invalid/somewhere-else"
+    with pytest.raises(publish.PublishError, match="redirected") as refused:
+        publish.execute(PLAN, environ=environ(token_file))
+    assert packagist.answered_by in str(refused.value)
+    assert TOKEN not in exposed(refused.value)
 
 
 def test_a_lost_answer_says_that_sending_again_is_harmless(
