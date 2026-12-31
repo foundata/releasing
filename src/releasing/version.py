@@ -16,6 +16,9 @@ value start with ``v``: the version compared is the one after it, and a bump
 keeps it. The same key nested deeper, as in a package entry or an ``"extra"``
 block, is not a site.
 
+DokuWiki extensions state a calendar date in their info file's ``date`` field
+and, where present, on the one line of ``VERSION``.
+
 Each declared file must contain exactly one site, so a file whose spelling
 drifted is an error rather than a silent skip. A declaration counts only in a
 file without a plain site, one with no such word before the key; beside a
@@ -31,6 +34,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from releasing import dokuwiki
 from releasing.config import DependencyPin, ReleaseConfig
 
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:(?:-|\.)?(?:a|b|rc|alpha|beta|dev)\.?\d*)?")
@@ -70,8 +74,10 @@ def is_prerelease(value: str) -> bool:
     return bool(match and match.group(2))
 
 
-def is_version(value: str) -> bool:
-    """Whether ``value`` is an accepted version (``X.Y.Z`` plus pre-release)."""
+def is_version(value: str, *, date_based: bool = False) -> bool:
+    """Check a calendar version or, by default, X.Y.Z with optional pre-release."""
+    if date_based:
+        return dokuwiki.is_date(value)
     return VERSION.fullmatch(value) is not None
 
 
@@ -87,6 +93,13 @@ def find_sites(root: Path, config: ReleaseConfig) -> list[Site]:
     problems: list[str] = []
     for file in config.version_files:
         text = _read(root / file)
+        if config.ecosystem == "dokuwiki":
+            try:
+                number, value = dokuwiki.version_site(file, text)
+                sites.append(Site(file, number, value))
+            except ValueError as exc:
+                problems.append(f"{file}: {exc}")
+            continue
         plain: list[Site] = []
         declared: list[Site] = []
         for number, line in enumerate(text.splitlines(), start=1):
@@ -130,7 +143,14 @@ def locked_versions(root: Path) -> dict[str, str]:
 
 
 def project_names(root: Path, config: ReleaseConfig) -> dict[str, str]:
-    """Map each declared ``pyproject.toml`` that has ``[project]`` to its name."""
+    """Map Python project files or a DokuWiki descriptor to distribution names."""
+    if config.ecosystem == "dokuwiki" and config.version_files:
+        info = config.version_files[0]
+        try:
+            base, _ = dokuwiki.parse_info(_read(root / info))
+        except ValueError as exc:
+            raise VersionError(f"{info}: {exc}") from exc
+        return {info: base}
     names: dict[str, str] = {}
     for file in config.version_files:
         if Path(file).name != "pyproject.toml":
@@ -168,7 +188,7 @@ def check(
     version = versions[0] if versions else (expect or "")
     if expect is not None and version != expect:
         problems.append(f"expected {expect}, sites state {version}")
-    if version:
+    if version and config.ecosystem != "dokuwiki":
         locked = locked_versions(root)
         for file, name in project_names(root, config).items():
             if name in locked and locked[name] != version:
@@ -181,13 +201,13 @@ def check(
                 problems.append(
                     f"{pin.file}: {pin.name} lower bound is {bound}, expected {version}"
                 )
-        if tags_on_head:
-            tag = config.tag(version)
-            if tag not in tags_on_head:
-                problems.append(
-                    f"tag {tag} does not point at the current revision "
-                    f"(tags here: {', '.join(tags_on_head)})"
-                )
+    if version and tags_on_head:
+        tag = config.tag(version)
+        if tag not in tags_on_head:
+            problems.append(
+                f"tag {tag} does not point at the current revision "
+                f"(tags here: {', '.join(tags_on_head)})"
+            )
     if problems:
         raise VersionError("\n".join(problems))
     return version
@@ -213,11 +233,16 @@ def bump(
     line endings and trailing commas are preserved. The changelog and lockfile
     are not touched. ``dry_run`` computes the same edits and writes nothing.
     """
-    if not is_version(new_version):
+    date_based = config.ecosystem == "dokuwiki"
+    if not is_version(new_version, date_based=date_based):
+        if date_based:
+            raise VersionError(f"expected a YYYY-MM-DD version: {new_version!r}")
         raise VersionError(f"not a version: {new_version!r}")
     old_version = check(root, config)
     if old_version == new_version:
         raise VersionError(f"sites already state {new_version}")
+    if date_based and new_version < old_version:
+        raise VersionError(f"{new_version} is not newer than {old_version}")
     before: dict[str, str] = {}
     after: dict[str, str] = {}
 
@@ -229,11 +254,14 @@ def bump(
     for site in find_sites(root, config):
         lines = current(site.file).splitlines(keepends=True)
         line = lines[site.line - 1]
-        content = line.rstrip("\r\n")
-        match = _SITE.match(content) or _JSON_SITE.match(content)
-        assert match is not None
-        start, end = match.span("version")
-        lines[site.line - 1] = line[:start] + new_version + line[end:]
+        if date_based:
+            lines[site.line - 1] = line.replace(site.version, new_version, 1)
+        else:
+            content = line.rstrip("\r\n")
+            match = _SITE.match(content) or _JSON_SITE.match(content)
+            assert match is not None
+            start, end = match.span("version")
+            lines[site.line - 1] = line[:start] + new_version + line[end:]
         after[site.file] = "".join(lines)
     for pin in config.dependency_pins:
         pattern = _pin_pattern(pin)

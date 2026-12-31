@@ -6,11 +6,12 @@ import os
 import shlex
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
 
-from releasing import artifacts
+from releasing import artifacts, cli
 from tests.support import POSIX_ONLY, captured, write_lf
 
 pytestmark = pytest.mark.integration
@@ -428,3 +429,106 @@ def test_gh_reads_private_copies_even_when_the_original_inputs_change(
     assert call["assets"] == expected
     assert artifact.read_bytes() == b"changed while the uploader runs"
     assert list((repository.parent / "staged notes").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "title"),
+    [
+        ("plugin", "MetaHeaders plugin", "MetaHeaders"),
+        ("template", "Example template", "metaheaders"),
+    ],
+)
+def test_dokuwiki_from_unreleased_to_the_tagged_zip(
+    tmp_path: Path,
+    fake_gh: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    name: str,
+    title: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for key, value in GIT_ENV.items():
+        monkeypatch.setenv(key, value)
+    root = tmp_path / "extension"
+    root.mkdir()
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "--bare", str(remote))
+    git(root, "init", "-b", "master")
+    git(root, "remote", "add", "origin", str(remote))
+    project = f"dokuwiki-{kind}-metaheaders"
+    descriptor = root / f"{kind}.info.txt"
+    write_lf(descriptor, f"base metaheaders\ndate 2026-01-30\nname {name}\n")
+    if kind == "template":
+        write_lf(root / "VERSION", "2026-01-30\n")
+    write_lf(
+        root / "CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n- First release.\n"
+    )
+    write_lf(
+        root / ".releasing.toml",
+        f'repository = "foundata/{project}"\necosystem = "dokuwiki"\n',
+    )
+    git(root, "add", ".")
+    git(root, "commit", "-m", "extension: add the metadata")
+    git(root, "push", "-u", "origin", "master")
+
+    def run(*args: str) -> int:
+        return cli.main([*args, "--project", str(root)])
+
+    version = "2026-02-01"
+    dist = tmp_path / "release files"
+    manifest = dist / "artifacts.json"
+    archive = dist / f"{project}-{version}.zip"
+    assert run("config", "check") == 0
+    assert "tag: YYYY-MM-DD" in capsys.readouterr().out
+    assert run("changelog", "show", "Unreleased") == 0
+    assert run("version", "bump", "2026-02-29") == 1
+    assert run("version", "bump", version) == 0
+    assert run("version", "check") == 1
+    assert run("changelog", "release", version) == 0
+    assert run("version", "check", "--expect", version) == 0
+    git(root, "commit", "-am", f"release: prepare {version}")
+    assert run("build", "--out", str(dist), "--expect", version) == 0
+    assert run("artifacts", "check", str(archive)) == 0
+    assert run("artifacts", "check", str(archive), "--version", version) == 0
+    assert run("tag", "create", version, "--offline") == 1
+    assert run("tag", "create", version, "--offline", "--manifest", str(manifest)) == 0
+    assert run("push", version) == 0
+    assert git(remote, "tag", "--list").strip() == version
+    assert run("publish", str(manifest)) == 1
+    assert run("verify") == 1
+    create = ("forge", "release-create", version, "--offline")
+    assert run(*create) == 1
+    extra = dist / "another.zip"
+    extra.touch()
+    assert run(*create, "--manifest", str(manifest)) == 1
+    assert "another.zip: not in the manifest" in capsys.readouterr().err
+    extra.unlink()
+    # Even a correctly digested ZIP must install the same extension as the tag.
+    original = archive.read_bytes()
+    with zipfile.ZipFile(archive, "w") as packed:
+        packed.writestr(f"other/{descriptor.name}", f"base other\ndate {version}\n")
+    recorded_manifest = manifest.read_bytes()
+    wrong = artifacts.build_manifest(
+        [archive],
+        repository=f"foundata/{project}",
+        version=version,
+        source_revision=git(root, "rev-parse", "HEAD").strip(),
+    )
+    write_lf(manifest, artifacts.dump_manifest(wrong))
+    assert run(*create, "--manifest", str(manifest)) == 1
+    assert "the ZIP must match" in capsys.readouterr().err
+    archive.write_bytes(original)
+    manifest.write_bytes(recorded_manifest)
+    assert not fake_gh.exists()
+    # The release title and notes belong to the tag, even after later edits.
+    descriptor.unlink()
+    (root / "CHANGELOG.md").unlink()
+    assert run(*create, "--manifest", str(manifest)) == 0
+    recorded = json.loads(fake_gh.read_text(encoding="utf-8"))
+    arguments = recorded["arguments"]
+    assert arguments[2] == version
+    assert arguments[arguments.index("--title") + 1] == f"{title} {version}"
+    assert recorded["notes"] == "- First release.\n"
+    assert recorded["assets"] == {
+        path.name: path.read_bytes().hex() for path in (manifest, archive)
+    }

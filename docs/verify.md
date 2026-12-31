@@ -47,13 +47,22 @@ The manifest needs no additional fields and the local artifacts are not needed.
 asserts which version the manifest records, so a stale manifest cannot be
 verified by accident.
 
+## A DokuWiki ZIP<a id="dokuwiki"></a>
+
+For a [DokuWiki extension](./dokuwiki.md), supply the build manifest. The
+command checks the annotated tag locally and on the remote, the tagged commit
+against the manifest, the GitHub release assets and the latest release tag. It
+downloads the public ZIP without authentication and compares its SHA-256 digest
+with the build manifest. Only then does it print `lastupdate` and the
+version-specific `downloadurl` for the manual directory update.
+
 ## A release that is a tag<a id="a-release-that-is-a-tag"></a>
 
-A project with `index = "none"` publishes no artifact, so there is no index to
-ask and the command takes no manifest. The tag is the release, and the checks
-are what that leaves to verify: the release tag exists here as an annotated
-tag with the project's message, the remote holds the identical tag object, and
-the forge reports it as latest.
+A `source-repository` with `index = "none"` publishes no artifact, so there is
+no index to ask and the command takes no manifest. The tag is the release, and
+the checks are what that leaves to verify: the release tag exists here as an
+annotated tag with the project's message, the remote holds the identical tag
+object, and the forge reports it as latest.
 
 ```sh
 release verify --version "${version}"

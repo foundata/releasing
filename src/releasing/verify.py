@@ -11,6 +11,10 @@ A project that publishes no artifact has no index to ask. Its release is the
 tag, so the questions become whether the remote holds the release tag and
 whether the forge reports it as latest.
 
+DokuWiki's extension directory points straight at the forge release ZIP. The
+download must work anonymously and serve the validated bytes before we give
+the maintainer the date and URL to publish there.
+
 Packagist serves no file of its own either: it reads the repository at the
 tag. Its question is whether it lists the version at the commit the release
 tag names, under the package name composer.json states at that commit. A
@@ -24,14 +28,20 @@ carries exactly the validated files.
 every request to an index carries in its User-Agent; the forge carries its own.
 """
 
+import hashlib
 import json
 import re
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, replace
+from http.client import HTTPException
 from pathlib import Path
 from time import sleep
 
-from releasing import fetch, forge_api, processes, reporting
+from releasing import artifacts, dokuwiki, fetch, forge_api, processes, reporting
+from releasing import tag as tagging
 from releasing.artifacts import COMPOSER_NAME, MANIFEST, Manifest, ManifestEntry
+from releasing.config import ReleaseConfig
 from releasing.forges import Forge
 
 PACKAGIST_METADATA = "https://repo.packagist.org/p2/{name}.json"
@@ -113,6 +123,74 @@ def check_distribution(
         )
 
 
+def check_dokuwiki(
+    config: ReleaseConfig,
+    forge: Forge,
+    manifest_path: Path,
+    *,
+    version: str | None = None,
+    remote: str = processes.DEFAULT_REMOTE,
+) -> str:
+    """Verify the published ZIP and return the extension directory's two fields."""
+    try:
+        content = manifest_path.read_bytes()
+    except OSError as exc:
+        raise VerificationError(f"cannot read manifest {manifest_path}: {exc}") from exc
+    manifest = artifacts.parse_manifest(content, source=str(manifest_path))
+    found = manifest.version if version is None else version
+    if not dokuwiki.is_date(found):
+        raise VerificationError(
+            f"expected a DokuWiki release date (YYYY-MM-DD), got {found!r}"
+        )
+    artifacts.check_dokuwiki_manifest(manifest, config.repository, found)
+    tag = config.tag(found)
+    revision = tagging.check_published(config.root, config, forge, found, remote=remote)
+    if revision != manifest.source_revision:
+        raise VerificationError(
+            f"the artifacts were built from {manifest.source_revision}, but {tag} "
+            f"names {revision}"
+        )
+    reporting.phase(f"Verified {remote} has {tag} at {revision[:12]}")
+    check_forge_assets(
+        forge, tag, manifest, manifest_sha256=hashlib.sha256(content).hexdigest()
+    )
+    check_latest(forge, tag)
+    archive = manifest.artifacts[0]
+    url = forge.download_url(tag, archive.filename)
+    _check_download(url, archive, contact=config.contact)
+    return f"lastupdate : {found}\ndownloadurl: {url}"
+
+
+def _check_download(url: str, archive: ManifestEntry, *, contact: str | None) -> None:
+    """Read the ZIP just as an unauthenticated DokuWiki installation would."""
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": fetch.user_agent(contact), "Cache-Control": "no-cache"},
+    )
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with urllib.request.urlopen(request, timeout=fetch.TIMEOUT) as response:
+            reporting.request("GET", url, response.status)
+            while chunk := response.read(64 * 1024):
+                size += len(chunk)
+                if 0 <= archive.size < size:
+                    raise VerificationError(
+                        f"{url}: download exceeds the validated size"
+                    )
+                digest.update(chunk)
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        reporting.request("GET", url, exc.code)
+        raise VerificationError(f"{url}: HTTP {exc.code} {exc.reason}") from exc
+    except (HTTPException, OSError, ValueError) as exc:
+        reporting.request("GET", url, "failed")
+        raise VerificationError(f"{url}: {exc}") from exc
+    if digest.hexdigest() != archive.sha256:
+        raise VerificationError(f"{url}: download differs from the validated ZIP")
+    reporting.phase(f"Verified the public download of {archive.filename}")
+
+
 def check_packagist(
     root: Path,
     revision: str,
@@ -148,7 +226,7 @@ def check_forge_assets(
 ) -> None:
     """Verify that the forge release for ``tag`` carries exactly the manifest's files.
 
-    For a Composer package the forge release is the only place that serves
+    For Composer and DokuWiki the forge release is the only place that serves
     the built archive, so it takes the place of an index's file list. With
     ``manifest_sha256``, the digest of the manifest file itself, the release
     must carry that file too.

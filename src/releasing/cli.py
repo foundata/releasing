@@ -413,7 +413,8 @@ def _run_config_check(args: argparse.Namespace) -> int:
     print(f"ecosystem: {loaded.ecosystem}, index: {loaded.index}")
     print(f"version files: {', '.join(loaded.version_files) or 'none'}")
     print(f"changelog: {loaded.changelog}")
-    print(f"tag: {loaded.tag('X.Y.Z')}")
+    example = "YYYY-MM-DD" if loaded.ecosystem == "dokuwiki" else "X.Y.Z"
+    print(f"tag: {loaded.tag(example)}")
     print(
         "dependency pins: "
         + (
@@ -444,7 +445,18 @@ _QUERY_TIMEOUT = 30.0
 
 
 def _load_config(args: argparse.Namespace) -> config.ReleaseConfig:
-    return config.load_release_config(cast(Path, args.project))
+    loaded = config.load_release_config(cast(Path, args.project))
+    requested = getattr(args, "version", None)
+    if (
+        loaded.ecosystem == "dokuwiki"
+        and requested is not None
+        and not version.is_version(requested, date_based=True)
+        and not (args.run is _run_changelog_show and requested.lower() == "unreleased")
+    ):
+        raise ValueError(
+            f"expected a DokuWiki release date (YYYY-MM-DD): {requested!r}"
+        )
+    return loaded
 
 
 def _git(root: Path, *arguments: str) -> str | None:
@@ -504,7 +516,11 @@ def _run_version_bump(args: argparse.Namespace) -> int:
                     )
                 )
             )
-        if (loaded.root / "uv.lock").is_file() and not args.no_lock:
+        if (
+            loaded.ecosystem != "dokuwiki"
+            and (loaded.root / "uv.lock").is_file()
+            and not args.no_lock
+        ):
             if args.dry_run:
                 reporting.command(["uv", "lock"], executed=False)
                 return 0
@@ -550,6 +566,7 @@ def _check_changelog(loaded: config.ReleaseConfig, found: str | None) -> None:
         _read(loaded.root / loaded.changelog),
         forge=forges.forge_for(loaded),
         tag_format=loaded.tag_format,
+        date_based=loaded.ecosystem == "dokuwiki",
         version=found,
     )
     if problems:
@@ -641,6 +658,7 @@ def _run_changelog_release(args: argparse.Namespace) -> int:
             args.version,
             forge=forges.forge_for(loaded),
             tag_format=loaded.tag_format,
+            date_based=loaded.ecosystem == "dokuwiki",
             when=when,
             placeholder=args.placeholder,
         )
@@ -673,7 +691,8 @@ def _expected_version(
 ) -> tuple[config.ReleaseConfig | None, str]:
     """The version artifacts must carry: --version, else the project's sites."""
     if args.version is not None:
-        if not version.is_version(args.version):
+        date_based = all(path.suffix == ".zip" for path in args.files)
+        if not version.is_version(args.version, date_based=date_based):
             raise ValueError(f"not a version: {args.version!r}")
         return None, args.version
     loaded = _load_config(args)
@@ -757,7 +776,12 @@ def _run_artifacts_verify(args: argparse.Namespace) -> int:
         manifest_path = cast(Path, args.manifest)
         manifest = artifacts.load_manifest(manifest_path)
         directory = cast("Path | None", args.directory) or manifest_path.parent
-        problems = artifacts.verify_manifest(manifest, directory)
+        dokuwiki_zip = version.is_version(manifest.version, date_based=True) and any(
+            entry.filename.endswith(".zip") for entry in manifest.artifacts
+        )
+        problems = artifacts.verify_manifest(
+            manifest, directory, dokuwiki_zip=dokuwiki_zip
+        )
     except (artifacts.ArtifactError, OSError) as exc:
         reporting.error(str(exc))
         return 1
@@ -901,6 +925,21 @@ def _run_verify(args: argparse.Namespace) -> int:
     try:
         loaded = _load_config(args)
         forge = forges.forge_for(loaded)
+        if loaded.ecosystem == "dokuwiki":
+            if args.manifest is None:
+                raise ValueError(
+                    "DokuWiki verification requires the ZIP build manifest"
+                )
+            print(
+                verify.check_dokuwiki(
+                    loaded,
+                    forge,
+                    cast(Path, args.manifest),
+                    version=args.version,
+                    remote=_remote(args, loaded),
+                )
+            )
+            return 0
         if loaded.index == "none":
             # The tag is the release: nothing was uploaded, so the questions
             # are whether the remote has that tag and the forge calls it latest.
@@ -1048,6 +1087,10 @@ def _run_push(args: argparse.Namespace) -> int:
 def _run_publish(args: argparse.Namespace) -> int:
     try:
         loaded = _load_config(args)
+        if loaded.ecosystem == "dokuwiki":
+            raise ValueError(
+                "publish the DokuWiki ZIP with release forge release-create --manifest"
+            )
         manifest_path = cast(Path, args.manifest)
         manifest = artifacts.load_manifest(manifest_path)
         prepared = publish.plan(
@@ -1225,20 +1268,20 @@ def _add_artifact_arguments(parser: argparse.ArgumentParser) -> None:
     _add_project(parser)
     parser.add_argument(
         "--version",
-        metavar="X.Y.Z",
+        metavar="VERSION",
         help="the version to expect (default: the project's version sites)",
     )
     parser.add_argument(
         "files",
         nargs="+",
         type=Path,
-        help="wheels, sdists, collection tarballs or Composer archives",
+        help="wheels, sdists, collection tarballs, Composer archives or DokuWiki ZIPs",
     )
 
 
 def _add_tag_arguments(parser: argparse.ArgumentParser) -> None:
     _add_project(parser)
-    parser.add_argument("version", metavar="X.Y.Z", help="the release version")
+    parser.add_argument("version", metavar="VERSION", help="the release version")
     parser.add_argument(
         "--offline",
         action="store_true",
@@ -1412,7 +1455,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_project(version_check)
     version_check.add_argument(
-        "--expect", metavar="X.Y.Z", help="the version the sites must state"
+        "--expect", metavar="VERSION", help="the version the sites must state"
     )
     version_check.set_defaults(run=_run_version_check)
     version_bump = version_commands.add_parser(
@@ -1421,7 +1464,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Print a unified diff of every rewritten file to stderr.",
     )
     _add_project(version_bump)
-    version_bump.add_argument("version", metavar="X.Y.Z", help="the new version")
+    version_bump.add_argument("version", metavar="VERSION", help="the new version")
     version_bump.add_argument(
         "--force",
         action="store_true",
@@ -1445,21 +1488,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_project(changelog_check)
     changelog_check.add_argument(
-        "--version", metavar="X.Y.Z", help="also require this latest release"
+        "--version", metavar="VERSION", help="also require this latest release"
     )
     changelog_check.set_defaults(run=_run_changelog_check)
     changelog_show = changelog_commands.add_parser(
         "show", help="print one version's section, for a release description"
     )
     _add_project(changelog_show)
-    changelog_show.add_argument("version", metavar="X.Y.Z", help="or Unreleased")
+    changelog_show.add_argument("version", metavar="VERSION", help="or Unreleased")
     changelog_show.set_defaults(run=_run_changelog_show)
     changelog_release = changelog_commands.add_parser(
         "release",
         help="turn the Unreleased entries into a dated version section",
     )
     _add_project(changelog_release)
-    changelog_release.add_argument("version", metavar="X.Y.Z", help="the version")
+    changelog_release.add_argument("version", metavar="VERSION", help="the version")
     _add_dry_run(changelog_release, "the changelog is not written")
     changelog_release.add_argument(
         "--date", metavar="YYYY-MM-DD", help="release date (default: today)"
@@ -1533,7 +1576,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="new directory for the distributions and their manifest",
     )
     build_command.add_argument(
-        "--expect", metavar="X.Y.Z", help="the version the revision must state"
+        "--expect", metavar="VERSION", help="the version the revision must state"
     )
     build_command.add_argument(
         "--allow-local-sources",
@@ -1600,7 +1643,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify_parser.add_argument(
         "--version",
-        metavar="X.Y.Z",
+        metavar="VERSION",
         help="the version the manifest must record, or the version to verify "
         "without a manifest",
     )
@@ -1618,7 +1661,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=status.__doc__,
     )
     _add_project(status_parser)
-    status_parser.add_argument("version", metavar="X.Y.Z", help="the release version")
+    status_parser.add_argument("version", metavar="VERSION", help="the release version")
     status_parser.add_argument(
         "--manifest",
         type=Path,
@@ -1641,7 +1684,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=push.__doc__,
     )
     _add_project(push_parser)
-    push_parser.add_argument("version", metavar="X.Y.Z", help="the release version")
+    push_parser.add_argument("version", metavar="VERSION", help="the release version")
     _add_remote(push_parser, "where to push")
     push_parser.add_argument(
         "--dry-run", action="store_true", help="ask the remote without sending anything"
@@ -1673,7 +1716,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=forge_release.__doc__,
     )
     _add_project(forge_create)
-    forge_create.add_argument("version", metavar="X.Y.Z", help="the release version")
+    forge_create.add_argument("version", metavar="VERSION", help="the release version")
     forge_create.add_argument(
         "--manifest", type=Path, help="attach these validated files to the entry"
     )

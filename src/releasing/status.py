@@ -16,7 +16,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import sleep
 
-from releasing import changelog, forge_api, processes, reporting, verify
+from releasing import (
+    artifacts,
+    changelog,
+    forge_api,
+    processes,
+    reporting,
+    verify,
+)
 from releasing import tag as tagging
 from releasing.artifacts import Manifest
 from releasing.config import ReleaseConfig
@@ -79,8 +86,8 @@ def collect(
 
     Retry a missing forge release only when every other step is complete and
     ``wait_for_forge`` is true. A version Packagist does not list yet is
-    retried under the same condition, judged by the steps before it. For a
-    Composer package the forge release serves the built archive, so with a
+    retried under the same condition, judged by the steps before it. For
+    Composer and DokuWiki the forge release serves the archive, so with a
     manifest its files are compared with the manifest too, and with
     ``manifest_sha256`` the attached manifest with that digest.
     """
@@ -122,26 +129,30 @@ def collect(
             offline=offline,
         )
     )
-    if offline:
+    if config.ecosystem == "dokuwiki":
+        steps.append(_dokuwiki_step(config, version_string, manifest))
+    elif offline:
         steps.append(Step("index", UNKNOWN, "not queried"))
+    else:
+        steps.append(
+            _index_step(
+                root,
+                config,
+                version_string,
+                manifest,
+                revision=tag_state.revision,
+                retries=_retries(steps, wait=wait_for_forge),
+            )
+        )
+    if offline:
         steps.append(Step("forge release", UNKNOWN, "not queried"))
         return Status(version_string, tag, tuple(steps))
-    steps.append(
-        _index_step(
-            root,
-            config,
-            version_string,
-            manifest,
-            revision=tag_state.revision,
-            retries=_retries(steps, wait=wait_for_forge),
-        )
-    )
     steps.append(
         _forge_step(
             forge,
             tag,
             retries=_retries(steps, wait=wait_for_forge),
-            manifest=manifest if config.ecosystem == "composer" else None,
+            manifest=manifest if config.ecosystem in {"composer", "dokuwiki"} else None,
             manifest_sha256=manifest_sha256,
         )
     )
@@ -172,7 +183,11 @@ def _changelog_step(
             return Step("changelog", OK, f"{name} records {version_string}")
         return Step("changelog", PENDING, f"{name} has no release {version_string}")
     problems = changelog.check(
-        text, forge=forge, tag_format=config.tag_format, version=version_string
+        text,
+        forge=forge,
+        tag_format=config.tag_format,
+        version=version_string,
+        date_based=config.ecosystem == "dokuwiki",
     )
     if not problems:
         return Step("changelog", OK, f"{name} documents {version_string}")
@@ -242,6 +257,19 @@ def _tag_steps(
                 )
             )
     return steps
+
+
+def _dokuwiki_step(
+    config: ReleaseConfig, version_string: str, manifest: Manifest | None
+) -> Step:
+    """Check that the manifest describes this extension's one ZIP."""
+    if manifest is None:
+        return Step("release ZIP", UNKNOWN, "pass --manifest to verify the release ZIP")
+    try:
+        artifacts.check_dokuwiki_manifest(manifest, config.repository, version_string)
+    except artifacts.ArtifactError as exc:
+        return Step("release ZIP", PROBLEM, str(exc))
+    return Step("release ZIP", OK, f"manifest records {manifest.artifacts[0].filename}")
 
 
 def _index_step(

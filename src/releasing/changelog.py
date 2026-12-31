@@ -3,17 +3,18 @@
 """Keep a Changelog files: check their structure, show a section, release one.
 
 The supported layout is the one the foundata projects use: a ``## [Unreleased]``
-section first, then ``## [X.Y.Z] - YYYY-MM-DD`` sections newest first, and at
-the end one link definition per version plus ``[unreleased]`` pointing at the
-forge's comparison between the latest tag and ``HEAD``. Text is edited line by
-line; nothing else in the file is reformatted. Nothing here runs Git or
-another program.
+section first, then ``## [X.Y.Z] - YYYY-MM-DD`` sections newest first. A project
+versioned by date instead uses ``## [YYYY-MM-DD]``. The file ends with one
+link definition per version plus ``[unreleased]`` pointing at the forge's
+comparison between the latest tag and ``HEAD``. Edits preserve other lines
+and their formatting. Nothing here runs Git or another program.
 """
 
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
 
+from releasing.dokuwiki import is_date
 from releasing.forges import Forge
 from releasing.version import is_prerelease, is_version
 
@@ -104,7 +105,7 @@ def show(text: str, version: str) -> str:
     raise ChangelogError(f"no changelog section for {version}")
 
 
-def latest_release(text: str) -> str | None:
+def latest_release(text: str, *, date_based: bool = False) -> str | None:
     """The version of the newest released section, or None before the first release.
 
     A project without version sites, such as a source repository released as
@@ -113,7 +114,7 @@ def latest_release(text: str) -> str | None:
     for section in parse(text).sections:
         if section.unreleased:
             continue
-        if not is_version(section.label):
+        if not is_version(section.label, date_based=date_based):
             raise ChangelogError(
                 f"line {section.line}: [{section.label}] is not a version"
             )
@@ -128,11 +129,13 @@ def check(
     tag_format: str,
     version: str | None = None,
     today: date | None = None,
+    date_based: bool = False,
 ) -> list[str]:
     """Return every structural problem; also check ``version`` is the latest release.
 
     ``today`` is the day a release date may not lie after; it defaults to the
-    machine's date and exists so a test can pin it.
+    machine's date and exists so a test can pin it. With ``date_based``, the
+    label supplies the date and may be prepared ahead of publication.
     """
     changelog = parse(text)
     limit = today or _today()
@@ -145,10 +148,13 @@ def check(
     previous: tuple[int, ...] | None = None
     for section in released:
         where = f"line {section.line}: [{section.label}]"
-        if not is_version(section.label):
+        if not is_version(section.label, date_based=date_based):
             problems.append(f"{where}: not a version")
             continue
-        if section.date is None or not _valid_date(section.date):
+        if date_based:
+            if section.date is not None:
+                problems.append(f"{where}: omit the separate release date")
+        elif section.date is None or not is_date(section.date):
             problems.append(f"{where}: needs a release date as YYYY-MM-DD")
         elif date.fromisoformat(section.date) > limit:
             problems.append(f"{where}: release date {section.date} is in the future")
@@ -161,7 +167,9 @@ def check(
         previous = key
         if section.label.lower() not in changelog.definitions:
             problems.append(f"{where}: no link definition [{section.label}]: URL")
-    if released and all(is_version(section.label) for section in released):
+    if released and all(
+        is_version(section.label, date_based=date_based) for section in released
+    ):
         latest = tag_format.format(version=released[0].label)
         expected = forge.compare_url(latest, "HEAD")
         unreleased = changelog.definitions.get("unreleased")
@@ -173,7 +181,7 @@ def check(
             )
     # A pre-release is not a release: it needs no dated section of its own, and
     # a project before its first release has none at all.
-    if version is not None and not is_prerelease(version):
+    if version is not None and (date_based or not is_prerelease(version)):
         if not released or released[0].label != version:
             problems.append(f"the latest released section must be [{version}]")
     return problems
@@ -187,19 +195,24 @@ def release(
     tag_format: str,
     when: date | None = None,
     placeholder: str = PLACEHOLDER,
+    date_based: bool = False,
 ) -> str:
     """Turn the Unreleased entries into the section for ``version``.
 
-    The Unreleased heading becomes ``## [version] - date``, a fresh Unreleased
-    section with the placeholder goes above it, the ``[unreleased]`` link
-    compares the new tag with ``HEAD`` and a tag link for the version is
-    inserted after it. Raise ChangelogError when there is nothing to release,
-    the version already exists or is not newer than the latest one.
+    The Unreleased heading becomes ``## [version] - date`` or ``## [version]``
+    when versioned by date. A fresh Unreleased section with the placeholder
+    goes above it. The ``[unreleased]`` link compares the new tag with ``HEAD``,
+    followed by the new tag link. Raise ChangelogError when there is nothing
+    to release, the version already exists or it precedes the latest one.
     """
-    if not is_version(version):
+    if not is_version(version, date_based=date_based):
+        if date_based:
+            raise ChangelogError(f"expected a YYYY-MM-DD version: {version!r}")
         raise ChangelogError(f"not a version: {version!r}")
+    if date_based and when is not None and when.isoformat() != version:
+        raise ChangelogError(f"release date {when} must match version {version}")
     changelog = parse(text)
-    problems = check(text, forge=forge, tag_format=tag_format)
+    problems = check(text, forge=forge, tag_format=tag_format, date_based=date_based)
     if problems:
         raise ChangelogError("\n".join(problems))
     unreleased = changelog.sections[0]
@@ -214,7 +227,7 @@ def release(
             f"{version} is not newer than the latest release {released[0].label}"
         )
     tag = tag_format.format(version=version)
-    day = (when or _today()).isoformat()
+    suffix = "" if date_based else f" - {(when or _today()).isoformat()}"
     gap = _trailing_blank_lines(unreleased.body) or 2
     lines = list(changelog.lines)
     heading = unreleased.line - 1
@@ -223,7 +236,7 @@ def release(
         "",
         placeholder,
         *([""] * gap),
-        f"## [{version}] - {day}",
+        f"## [{version}]{suffix}",
     ]
     inserted = 3 + gap  # one heading line became 4 + gap lines
     definition = changelog.definitions.get("unreleased")
@@ -256,14 +269,9 @@ def _today() -> date:
     return datetime.now().astimezone().date()
 
 
-def _valid_date(value: str) -> bool:
-    try:
-        return date.fromisoformat(value).isoformat() == value
-    except ValueError:
-        return False
-
-
 def _key(version: str) -> tuple[int, ...]:
+    if is_date(version):
+        return (date.fromisoformat(version).toordinal(),)
     match = re.match(r"(\d+)\.(\d+)\.(\d+)(.*)", version)
     assert match is not None, version  # callers pass validated versions only
     numbers = tuple(int(part) for part in match.groups()[:3])

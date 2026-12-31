@@ -52,6 +52,11 @@ index. With `--manifest` it also compares the recorded digests against what
 the index serves and the recorded revision against the tag, which is the check
 that catches artifacts built from the wrong commit.
 
+For a [DokuWiki release](./dokuwiki.md#publish), the `release ZIP` row replaces
+the index row. It stays `unknown` without `--manifest`. With it, the command
+checks the ZIP entry and compares the GitHub assets against the manifest. Run
+[verification](./verify.md#dokuwiki) to test the public download too.
+
 For `index = "packagist"` the index row needs no manifest. It compares the
 commit Packagist lists for the version with the commit the local tag names,
 under the package name `composer.json` states at that commit, as

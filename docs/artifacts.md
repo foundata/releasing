@@ -6,9 +6,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
 The `artifacts` commands inspect built distributions without extracting them:
-wheels, source distributions, Ansible collection tarballs and Composer
-archives. The checks cover the defects these projects have shipped before: an
-index page whose relative links were never rewritten, and a wheel carrying a
+wheels, source distributions, Ansible collection tarballs, Composer archives and
+DokuWiki ZIPs. The checks cover the defects these projects have shipped before:
+an index page whose relative links were never rewritten, and a wheel carrying a
 tool cache directory.
 
 ## Table of contents<a id="toc"></a>
@@ -55,6 +55,11 @@ none passes, since Composer takes the version from the tag. The file name must
 start with the top directory and a hyphen and end in the version, so
 `identity_from_directory-v2.3.0.tar.gz` carries 2.3.0. A Composer archive has
 no description: Packagist renders the README from the repository.
+
+A [DokuWiki ZIP](./dokuwiki.md#build) contains one extension. Every path must
+start with the directory named by `base` in the descriptor. The descriptor date,
+optional `VERSION` and filename must agree. Use `--version YYYY-MM-DD` to check
+a ZIP without a declaration.
 
 ## `release artifacts manifest FILE... --out artifacts.json`<a id="artifacts-manifest"></a>
 

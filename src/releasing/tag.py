@@ -16,6 +16,7 @@ from pathlib import Path
 
 from releasing import (
     _source_export,
+    artifacts,
     changelog,
     forge_api,
     processes,
@@ -120,6 +121,10 @@ def create(
     target = processes.git(
         root, "rev-parse", "--verify", f"{revision}^{{commit}}"
     ).strip()
+    if config.ecosystem == "dokuwiki":
+        if manifest is None:
+            raise TagError("a DokuWiki release requires the ZIP build manifest")
+        artifacts.check_dokuwiki_manifest(manifest, config.repository, version_string)
     if manifest is not None:
         check_built_revision(manifest, target, version_string)
         reporting.phase(f"Found artifacts built from {target[:12]} in the manifest")
@@ -192,6 +197,7 @@ def check_revision(root: Path, revision: str, expected: str) -> str:
                 text,
                 forge=forge_for(config),
                 tag_format=config.tag_format,
+                date_based=config.ecosystem == "dokuwiki",
                 version=found,
             )
             if problems:

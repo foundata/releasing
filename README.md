@@ -82,6 +82,8 @@ Choose the procedure that matches how users get your software.
   and publishes a collection tarball to Ansible Galaxy.
 - [Composer package](./docs/composer-packages.md) notifies Packagist of the tag.
   The GitHub release hosts the archive and checksum.
+- [DokuWiki plugin or template](./docs/dokuwiki.md) publishes a dated
+  installation ZIP on GitHub.
 - [Source repository](./docs/source-repositories.md) releases the code at a Git
   tag without building or uploading a package.
 
@@ -153,7 +155,8 @@ each command with `uv run`.
   manifest and checks that GitHub lists the tag as the latest release. For PyPI,
   it also tests an isolated installation. For a source repository, it checks the
   remote tag and latest release. For Composer, it checks the commit on Packagist
-  and, with a manifest, the GitHub release assets.
+  and, with a manifest, the GitHub release assets. For DokuWiki, it downloads
+  the public ZIP and prints the directory fields to update.
 
 
 #### Maintain documentation<a id="documentation"></a>

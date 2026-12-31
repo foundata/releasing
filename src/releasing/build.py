@@ -14,6 +14,8 @@ A Composer package is installed from its repository or from an archive of it,
 so its artifact is the export itself, packed below one directory. Every header
 in that archive comes from the commit, so the same tag packs to the same bytes.
 Packagist renders the README from the repository, so it is not prepared.
+A DokuWiki extension also ships the export, as a dated ZIP under its base
+directory, without the release declaration, repository files and tests.
 """
 
 import gzip
@@ -21,8 +23,10 @@ import shutil
 import tarfile
 import tempfile
 import tomllib
+import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 from releasing import (
@@ -37,7 +41,7 @@ from releasing import (
 from releasing._source_export import BuildError as BuildError
 from releasing._source_export import committed_config
 from releasing._source_export import export as export
-from releasing.config import ReleaseConfig, is_archive_prefix
+from releasing.config import DOKUWIKI_INFO, ReleaseConfig, is_archive_prefix
 from releasing.forges import Forge, forge_for
 
 # The name belongs to the module that writes and reads the file; it is kept
@@ -59,8 +63,8 @@ class BuildResult:
 
 
 @dataclass(frozen=True)
-class _ComposerArchive:
-    """The archive a Composer package is built into, and what it must state."""
+class _Archive:
+    """The archive an exported tree is packed into, and what it must state."""
 
     name: str
     prefix: str
@@ -197,24 +201,26 @@ def build(
         sanity = None
         if config.ecosystem == "ansible-collection":
             sanity = _ansible_sanity.run(root, resolved, workspace, dry_run=dry_run)
-        composer = None
+        archive = None
         prepared: list[str] = []
         if config.ecosystem == "composer":
-            composer = _composer_archive(exported, config, found)
+            archive = _composer_archive(exported, config, found)
             reporting.phase(
                 "Skipped preparing the README: Packagist renders it from the repository"
             )
+        elif config.ecosystem == "dokuwiki":
+            archive = _dokuwiki_archive(root, resolved, config, found)
         else:
             prepared = prepare_readmes(
                 exported, config, version_string=found, forge=forge_for(config)
             )
         staged = workspace / "artifacts"
         staged.mkdir()
-        if composer is None:
+        if archive is None:
             files = _build_artifacts(exported, config, staged, dry_run=dry_run)
         else:
-            files = _build_composer(
-                root, resolved, source, composer, staged, dry_run=dry_run
+            files = _build_archive(
+                root, resolved, source, config, archive, staged, dry_run=dry_run
             )
         produced: tuple[Path, ...] = ()
         if dry_run:
@@ -226,24 +232,24 @@ def build(
             inspected = [artifacts.inspect(path) for path in files]
             names = (
                 tuple(version.project_names(exported, config).values())
-                if composer is None
-                else (composer.name,)
+                if archive is None
+                else (archive.name,)
             )
             reporting.phase(f"Checking {len(files)} built file(s)")
             problems = artifacts.check(inspected, version=found, names=names)
-            if composer is not None:
+            if archive is not None:
                 problems.extend(
                     f"{artifact.path.name}: unpacks to {artifact.prefix}/, "
-                    f"not {composer.prefix}/"
+                    f"not {archive.prefix}/"
                     for artifact in inspected
-                    if artifact.prefix != composer.prefix
+                    if artifact.prefix != archive.prefix
                 )
             if problems:
                 raise BuildError(
                     "the built distributions are not publishable:\n  "
                     + "\n  ".join(problems)
                 )
-            if composer is not None:
+            if config.ecosystem == "composer":
                 files = [*files, _write_checksum(files[0])]
             manifest = artifacts.build_manifest(
                 files,
@@ -262,7 +268,9 @@ def build(
                     ),
                 )
                 artifacts.require_ansible_sanity(manifest)
-            produced = _retain(files, manifest, out)
+            produced = _retain(
+                files, manifest, out, dokuwiki_zip=config.ecosystem == "dokuwiki"
+            )
     return BuildResult(
         directory=out,
         files=produced,
@@ -284,9 +292,7 @@ def _build_artifacts(
     raise BuildError(f"the {config.ecosystem} ecosystem builds no artifacts")
 
 
-def _composer_archive(
-    exported: Path, config: ReleaseConfig, found: str
-) -> _ComposerArchive:
+def _composer_archive(exported: Path, config: ReleaseConfig, found: str) -> _Archive:
     """Name the archive after the package composer.json names at this revision.
 
     The directory is ``archive-prefix`` or, by default, the part of the
@@ -304,14 +310,29 @@ def _composer_archive(
     filename = f"{prefix}-{tag}.tar.gz"
     if not is_archive_prefix(prefix) or "/" in filename or "\\" in filename:
         raise BuildError(f"{filename!r} cannot name the archive of {name} {found}")
-    return _ComposerArchive(name, prefix, filename)
+    return _Archive(name, prefix, filename)
 
 
-def _build_composer(
+def _dokuwiki_archive(
+    root: Path, revision: str, config: ReleaseConfig, found: str
+) -> _Archive:
+    """Keep every version site in the commit, even the optional VERSION file."""
+    committed = processes.git(
+        root, "ls-tree", "--name-only", revision, "--", *DOKUWIKI_INFO, "VERSION"
+    )
+    for site in committed.splitlines():
+        if site not in config.version_files:
+            raise BuildError(f"{site}: DokuWiki version files cannot be export-ignored")
+    (base,) = version.project_names(config.root, config).values()
+    return _Archive(base, base, artifacts.dokuwiki_filename(config.name, found))
+
+
+def _build_archive(
     root: Path,
     revision: str,
     source: Path,
-    composer: _ComposerArchive,
+    config: ReleaseConfig,
+    archive: _Archive,
     staged: Path,
     *,
     dry_run: bool = False,
@@ -319,8 +340,8 @@ def _build_composer(
     """Pack the tar ``git archive`` wrote for ``revision`` into the release archive."""
     if dry_run:
         reporting.phase(
-            f"Would pack {revision[:12]} below {composer.prefix}/ into "
-            f"{composer.filename}"
+            f"Would pack {revision[:12]} below {archive.prefix}/ into "
+            f"{archive.filename}"
         )
         return []
     # git archive dates every member by the committer, so the archive does too.
@@ -329,12 +350,73 @@ def _build_composer(
             root, "log", "-1", "--no-show-signature", "--format=%ct", revision
         ).strip()
     )
-    target = staged / composer.filename
-    _pack(source, target, prefix=composer.prefix, revision=revision, mtime=mtime)
+    target = staged / archive.filename
+    if config.ecosystem == "dokuwiki":
+        _pack_zip(source, target, archive.prefix, mtime, config.source.name)
+    else:
+        _pack(source, target, prefix=archive.prefix, revision=revision, mtime=mtime)
     reporting.phase(
-        f"Built {composer.filename} from {revision[:12]} below {composer.prefix}/"
+        f"Built {archive.filename} from {revision[:12]} below {archive.prefix}/"
     )
     return [target]
+
+
+def _pack_zip(
+    source: Path, target: Path, base: str, mtime: int, declaration: str
+) -> None:
+    """Pack a DokuWiki extension in Git order with fixed modes and UTC times.
+
+    Only the project's own development files are left out. A blanket filter
+    on hidden files or nested directories could drop runtime files like
+    .htaccess. Projects can exclude other paths with export-ignore.
+    """
+    excluded = {
+        declaration,
+        ".circleci",
+        ".editorconfig",
+        ".gitattributes",
+        ".github",
+        ".gitignore",
+        ".gitlab",
+        ".gitlab-ci.yml",
+        ".gitmodules",
+        ".travis.yml",
+        "_test",
+        "phpunit.xml",
+        "phpunit.xml.dist",
+        "tests",
+    }
+    # ZIP records only the years 1980 to 2107.
+    stamp = datetime.fromtimestamp(mtime, UTC)
+    if not 1980 <= stamp.year <= 2107:
+        raise BuildError(f"{target.name}: commit date outside the ZIP date range")
+    date_time = stamp.timetuple()[:6]
+    try:
+        with (
+            tarfile.open(source, mode="r:") as exported,
+            zipfile.ZipFile(target, "x") as packed,
+        ):
+            for member in exported:
+                if member.name.partition("/")[0] in excluded:
+                    continue
+                if member.isdir():
+                    continue  # ZIP paths create their own parent directories.
+                if not member.isfile():
+                    raise BuildError(f"{member.name}: expected a regular file")
+                info = zipfile.ZipInfo(f"{base}/{member.name}", date_time)
+                info.create_system = 3  # Unix file modes on every platform.
+                info.external_attr = (
+                    0o100755 if member.mode & 0o100 else 0o100644
+                ) << 16
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.file_size = member.size
+                stream = exported.extractfile(member)
+                if stream is None:
+                    raise BuildError(f"cannot read {member.name} from the export")
+                with stream, packed.open(info, "w") as output:
+                    shutil.copyfileobj(stream, output)
+    except (OSError, tarfile.TarError, zipfile.LargeZipFile) as exc:
+        raise BuildError(f"cannot write {target.name}: {exc}") from exc
 
 
 def _pack(
@@ -492,7 +574,11 @@ def _distributions(staged: Path) -> list[Path]:
 
 
 def _retain(
-    files: Sequence[Path], manifest: artifacts.Manifest, out: Path
+    files: Sequence[Path],
+    manifest: artifacts.Manifest,
+    out: Path,
+    *,
+    dokuwiki_zip: bool,
 ) -> tuple[Path, ...]:
     staging = Path(tempfile.mkdtemp(prefix=f".{out.name}.releasing-", dir=out.parent))
     try:
@@ -502,7 +588,9 @@ def _retain(
         (staging / MANIFEST).write_text(
             artifacts.dump_manifest(manifest), encoding="utf-8"
         )
-        problems = artifacts.verify_manifest(manifest, staging)
+        problems = artifacts.verify_manifest(
+            manifest, staging, dokuwiki_zip=dokuwiki_zip
+        )
         if problems:
             raise BuildError(
                 "retained files differ from the manifest:\n  " + "\n  ".join(problems)
@@ -530,6 +618,7 @@ def _check_changelog(exported: Path, config: ReleaseConfig, found: str) -> None:
         forge=forge_for(config),
         tag_format=config.tag_format,
         version=found,
+        date_based=config.ecosystem == "dokuwiki",
     )
     if problems:
         raise BuildError(f"{config.changelog}:\n  " + "\n  ".join(problems))

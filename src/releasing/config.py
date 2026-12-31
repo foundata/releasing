@@ -19,10 +19,17 @@ from pathlib import Path, PurePosixPath
 from releasing import attribution, markdown
 
 PYPROJECT = "pyproject.toml"
+DOKUWIKI_INFO = ("plugin.info.txt", "template.info.txt")
 STANDALONES = ("releasing.toml", ".releasing.toml")
 FORGES = ("github",)
 INDEXES = ("pypi", "galaxy", "packagist", "none")
-ECOSYSTEMS = ("python", "ansible-collection", "composer", "source-repository")
+ECOSYSTEMS = (
+    "python",
+    "ansible-collection",
+    "composer",
+    "dokuwiki",
+    "source-repository",
+)
 CHANGELOG_FORMATS = ("keep-a-changelog", "antsibull")
 _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
 # One directory name that is the same on every platform and cannot climb out:
@@ -45,6 +52,8 @@ _ECOSYSTEM_DEFAULTS: dict[str, dict[str, object]] = {
     # Packagist reads the release from the repository at its tag, and names the
     # package after composer.json there; nothing about it is declared here.
     "composer": {"index": "packagist", "version-files": ["composer.json"]},
+    # DokuWiki reads the date in the extension descriptor. GitHub hosts the ZIP.
+    "dokuwiki": {"index": "none", "version-files": [], "tag-format": "{version}"},
     # A source repository is released as its tag: nothing is built or uploaded,
     # and the version lives in the changelog and the tag rather than in a file.
     "source-repository": {"index": "none", "version-files": []},
@@ -231,7 +240,15 @@ def load_release_config(
     index = _choice(raw, "index", INDEXES, str(defaults["index"]), where)
     default_files = [str(item) for item in _as_list(defaults["version-files"])]
     version_files = _relative_paths(raw, "version-files", default_files, where)
-    if not version_files and ecosystem != "source-repository":
+    if ecosystem == "dokuwiki":
+        if index != "none":
+            raise ConfigError(f'{where}DokuWiki requires index = "none"')
+        for key in ("version-files", "dependency-pins", "readmes"):
+            if key in raw:
+                raise ConfigError(f"{where}{key} does not apply to DokuWiki")
+        # A caller reading the tagged files separately needs only the declaration.
+        version_files = _dokuwiki_files(root) if check_files else ()
+    elif not version_files and ecosystem != "source-repository":
         raise ConfigError(f"{where}version-files must name at least one file")
     changelog = _text(
         raw, "changelog", str(defaults.get("changelog", "CHANGELOG.md")), where
@@ -240,7 +257,14 @@ def load_release_config(
         changelog = _relative_path(
             changelog, f"{where}changelog", allow_directory=False
         )
-    tag_format = _text(raw, "tag-format", "v{version}", where)
+    tag_format = _text(
+        raw, "tag-format", str(defaults.get("tag-format", "v{version}")), where
+    )
+    if ecosystem == "dokuwiki":
+        if changelog == "antsibull":
+            raise ConfigError(f"{where}DokuWiki requires a Markdown changelog")
+        if tag_format != "{version}":
+            raise ConfigError(f"{where}DokuWiki tags must be bare dates")
     if "{version}" not in tag_format or _formats_badly(tag_format, version="1"):
         raise ConfigError(f"{where}tag-format must contain {{version}}: {tag_format!r}")
     tag_message = _text(raw, "tag-message", "version {version}", where)
@@ -338,6 +362,22 @@ def _allowed_attribution(raw: Mapping[str, object], where: str) -> tuple[str, ..
             raise ConfigError(f"{where}allowed-attribution {exc}") from exc
         entries.append(value)
     return tuple(dict.fromkeys(entries))
+
+
+def _dokuwiki_files(root: Path) -> tuple[str, ...]:
+    """Find one extension descriptor and the optional second copy of its date."""
+    files = []
+    for name in (*DOKUWIKI_INFO, "VERSION"):
+        path = root / name
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ConfigError(f"{path} must be a regular file")
+        if path.is_file():
+            files.append(name)
+    if len(set(files).intersection(DOKUWIKI_INFO)) != 1:
+        raise ConfigError(
+            f"{root}: expected exactly one of plugin.info.txt and template.info.txt"
+        )
+    return tuple(files)
 
 
 def _check_files(config: ReleaseConfig) -> None:
@@ -501,6 +541,8 @@ def _readmes(
     repository and the archive keeps the committed one, so neither a document
     nor the key is expected there.
     """
+    if ecosystem == "dokuwiki":
+        return ()
     if ecosystem == "composer":
         if "readmes" in raw:
             raise ConfigError(

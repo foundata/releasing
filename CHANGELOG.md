@@ -14,7 +14,12 @@ and the project adheres to
 
 ## [Unreleased]
 
-- Nothing worth mentioning right now.
+### Added
+
+- Release DokuWiki plugins and templates with calendar dates, bare Git tags
+  and installable ZIPs on GitHub.
+- Verify the public ZIP against the build manifest and print the fields to
+  update on DokuWiki.org.
 
 
 ## [8.0.0] - 2026-12-04

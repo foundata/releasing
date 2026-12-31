@@ -43,17 +43,19 @@ release build --out "../dist-${version}"
    released as its tag and builds no artifact, and the command says so.
 3. Runs the changelog check for that version. For an Ansible collection, also
    runs its sanity sessions on that exact commit before building.
-4. Prepares every declared document: relative destinations are validated
-   against the exported tree, rewritten against the forge at the version's tag
-   ref, and copied over the documents named in `copies`. Document paths,
-   including symbolic links in their parent directories, must resolve inside
-   the export; this is checked during dry runs too. A Composer package skips
-   this step, because Packagist renders the README from the repository.
+4. Prepares every declared document: relative destinations are validated against
+   the exported tree, rewritten against the forge at the version's tag ref, and
+   copied over the documents named in `copies`. Document paths, including
+   symbolic links in their parent directories, must resolve inside the export;
+   this is checked during dry runs too. Composer and DokuWiki skip this step and
+   keep the committed README.
 5. Builds the distributions. For Python that is a source distribution from the
    export and a wheel from that source distribution, so what is published is
    what installing from source produces. For an Ansible collection it is
-   `ansible-galaxy collection build`. For a Composer package it is an archive
-   of the export; see [Composer archives](#composer-archives).
+   `ansible-galaxy collection build`. For a Composer package it is an archive of
+   the export; see [Composer archives](#composer-archives). A
+   [DokuWiki build](./dokuwiki.md#build) packs a dated ZIP under the extension
+   directory.
 6. Runs the artifact checks and writes the files plus `artifacts.json` into
    `--out`, which must not exist yet. The directory appears complete or not at
    all.

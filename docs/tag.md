@@ -9,6 +9,9 @@ A release tag is annotated, carries the project's message convention and points
 at the revision whose artifacts were built. The `tag` commands enforce that,
 and they keep the escape hatch in the release procedures usable.
 
+[DokuWiki releases](./dokuwiki.md#publish) use a bare `YYYY-MM-DD` tag. Pass the
+ZIP build manifest to `release tag create` with `--manifest`.
+
 ## Table of contents<a id="toc"></a>
 
 - [`release tag create X.Y.Z`](#tag-create)

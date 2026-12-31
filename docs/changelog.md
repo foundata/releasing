@@ -35,6 +35,10 @@ the file: `release` runs `antsibull-changelog release`, `check --version`
 confirms the version is recorded in `changelogs/changelog.yaml`, and `show`
 renders that version's changes as Markdown.
 
+[DokuWiki extensions](./dokuwiki.md#prepare) use `## [YYYY-MM-DD]` as the
+release heading. The date is the version, so omit the second date. You can
+prepare a release in advance. If supplied, `--date` must match the version.
+
 ## Table of contents<a id="toc"></a>
 
 - [`release changelog check [--version X.Y.Z]`](#changelog-check)

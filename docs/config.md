@@ -49,14 +49,14 @@ the project configuration.
 | :-------------------- | :------------------------ | :------ |
 | `repository`          | required                  | `owner/name` on the forge. |
 | `forge`               | `github`                  | Where tags and releases live. |
-| `ecosystem`           | `python`                  | `python`, `ansible-collection`, `composer` or `source-repository`; sets other defaults. |
+| `ecosystem`           | `python`                  | `python`, `ansible-collection`, `composer`, `dokuwiki` or `source-repository`. |
 | `index`               | by ecosystem              | `pypi`, `galaxy`, `packagist` or `none`. |
 | `version-files`       | by ecosystem              | Files carrying the version, relative to the project root. |
 | `changelog`           | by ecosystem              | A Keep a Changelog file, or `antsibull` for antsibull-changelog. |
 | `tag-format`          | `v{version}`              | Tag name template; must contain `{version}`. |
 | `tag-message`         | `version {version}`       | Annotated tag message; may use `{version}` and `{tag}`. |
 | `dependency-pins`     | none                      | Requirements whose lower bound follows the project's version. |
-| `readmes`             | one entry for `README.md` | Documents prepared for the index; none and refused for `composer`; see below. |
+| `readmes`             | one entry for `README.md` | Documents prepared for the index; unavailable for `composer` and `dokuwiki`. |
 | `allowed-attribution` | none                      | Tool attributions the project carries on purpose; see below. |
 | `archive-prefix`      | from `composer.json`      | For `composer` only: the directory every member of the archive lies below; see below. |
 | `contact`             | none                      | One mail address that every HTTP request for the project carries; see below. |
@@ -68,7 +68,13 @@ Ecosystem defaults:
 | `python`             | `pypi`      | `["pyproject.toml"]` | `CHANGELOG.md` |
 | `ansible-collection` | `galaxy`    | `["galaxy.yml"]`     | `antsibull` |
 | `composer`           | `packagist` | `["composer.json"]`  | `CHANGELOG.md` |
+| `dokuwiki`           | `none`      | detected             | `CHANGELOG.md` |
 | `source-repository`  | `none`      | `[]`                 | `CHANGELOG.md` |
+
+A [DokuWiki extension](./dokuwiki.md) uses `index = "none"` and
+`tag-format = "{version}"`. GitHub hosts the ZIP. The tool detects the
+descriptor and optional `VERSION` file. Omit `version-files`, `dependency-pins`
+and `readmes`. The changelog must be Markdown.
 
 A `source-repository` is released as its tag: nothing is built or uploaded,
 and consumers take the repository at that tag. It has no version site by

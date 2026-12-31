@@ -70,8 +70,13 @@ top-level object that states `"version"` twice fails instead of having one
 picked. Like a declaration, the key counts only in a file without another site,
 so a JSON file whose `"productVersion"` line is its site keeps that site.
 
-Accepted versions are `X.Y.Z` with an optional pre-release suffix such as
-`rc1`, `.dev0` or `-rc.1`.
+[DokuWiki extensions](./dokuwiki.md#declaration) use `YYYY-MM-DD` throughout.
+The version sites are the descriptor's `date` field and the optional root
+`VERSION` file. A bump requires a later calendar date and leaves any development
+`uv.lock` alone.
+
+For other ecosystems, accepted versions are `X.Y.Z` with an optional pre-release
+suffix such as `rc1`, `.dev0` or `-rc.1`.
 
 ## Table of contents<a id="toc"></a>
 

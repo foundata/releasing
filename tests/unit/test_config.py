@@ -504,3 +504,65 @@ def test_a_committed_declaration_is_missing_or_ambiguous_as_files_are(
         )
     with pytest.raises(ConfigError, match=r"cannot read .*releasing\.toml"):
         load_release_config(root, committed={"releasing.toml": b"\xff"})
+
+
+@pytest.mark.parametrize("kind", ["plugin", "template"])
+@pytest.mark.parametrize("second_site", [False, True])
+def test_dokuwiki_uses_the_extension_files_without_a_readme(
+    tmp_path: Path, kind: str, second_site: bool
+) -> None:
+    root = project(
+        tmp_path,
+        'repository = "foundata/wiki"\necosystem = "dokuwiki"\n',
+        standalone=".releasing.toml",
+    )
+    (root / "README.md").unlink()
+    descriptor = f"{kind}.info.txt"
+    (root / descriptor).write_text("base wiki\ndate 2026-12-30\n", encoding="utf-8")
+    if second_site:
+        (root / "VERSION").write_text("2026-12-30\n", encoding="utf-8")
+    config = load_release_config(root)
+    assert config.version_files == (
+        (descriptor, "VERSION") if second_site else (descriptor,)
+    )
+    assert config.index == "none"
+    assert config.readmes == ()
+    assert config.tag("2026-12-30") == "2026-12-30"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        'index = "pypi"',
+        'version-files = ["plugin.info.txt"]',
+        "readmes = []",
+        "dependency-pins = []",
+        'changelog = "antsibull"',
+        'tag-format = "v{version}"',
+        'archive-prefix = "wiki"',
+    ],
+)
+def test_dokuwiki_rejects_settings_that_conflict_with_extension_metadata(
+    tmp_path: Path, extra: str
+) -> None:
+    root = project(
+        tmp_path, f'repository = "foundata/wiki"\necosystem = "dokuwiki"\n{extra}\n'
+    )
+    (root / "plugin.info.txt").touch()
+    with pytest.raises(ConfigError):
+        load_release_config(root)
+
+
+def test_dokuwiki_requires_one_unambiguous_regular_descriptor(tmp_path: Path) -> None:
+    root = project(tmp_path, 'repository = "foundata/wiki"\necosystem = "dokuwiki"\n')
+    assert load_release_config(root, check_files=False).version_files == ()
+    with pytest.raises(ConfigError, match="exactly one"):
+        load_release_config(root)
+    (root / "plugin.info.txt").touch()
+    (root / "template.info.txt").touch()
+    with pytest.raises(ConfigError, match="exactly one"):
+        load_release_config(root)
+    (root / "template.info.txt").unlink()
+    (root / "VERSION").mkdir()
+    with pytest.raises(ConfigError, match="regular file"):
+        load_release_config(root)

@@ -19,10 +19,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from releasing import antsibull, artifacts, changelog, forge_api, processes, reporting
+from releasing import (
+    antsibull,
+    artifacts,
+    changelog,
+    dokuwiki,
+    forge_api,
+    processes,
+    reporting,
+)
 from releasing._artifact_staging import Upload, stage
 from releasing.artifacts import Manifest
-from releasing.config import ReleaseConfig
+from releasing.config import DOKUWIKI_INFO, ReleaseConfig
 from releasing.forges import Forge
 
 
@@ -64,7 +72,18 @@ def plan(
     if tool is None:
         raise ForgeReleaseError(f"no release tool is known for the {forge.name} forge")
     processes.executable(tool)
+    if config.ecosystem == "dokuwiki":
+        if manifest is None or manifest_path is None:
+            raise ForgeReleaseError(
+                "a DokuWiki release requires the ZIP build manifest"
+            )
+        if manifest_path.name != artifacts.MANIFEST:
+            raise ForgeReleaseError(
+                f"the DokuWiki manifest must be named {artifacts.MANIFEST}"
+            )
+        artifacts.check_dokuwiki_manifest(manifest, config.repository, version_string)
     tag = config.tag(version_string)
+    title = tag
     if not offline and forge_api.release_exists(forge, tag):
         raise ForgeReleaseError(
             f"{forge.name} already has a release for {tag}; a release entry is "
@@ -90,11 +109,20 @@ def plan(
                     f"the artifacts were built from {manifest.source_revision}, "
                     f"but {tag} names {revision}"
                 )
-        problems = artifacts.verify_manifest(manifest, manifest_path.parent)
+        problems = artifacts.verify_manifest(
+            manifest, manifest_path.parent, dokuwiki_zip=config.ecosystem == "dokuwiki"
+        )
         if problems:
             raise ForgeReleaseError(
                 "the files beside the manifest are not the validated set:\n  "
                 + "\n  ".join(problems)
+            )
+        if config.ecosystem == "dokuwiki":
+            title = _dokuwiki_title(
+                root,
+                revision,
+                version_string,
+                manifest_path.parent / manifest.artifacts[0].filename,
             )
         try:
             content = manifest_path.read_bytes()
@@ -117,7 +145,7 @@ def plan(
         repository=f"{urlsplit(forge.web).netloc}/{forge.repository}",
         tag=tag,
         revision=revision,
-        title=tag,
+        title=title,
         notes=notes,
         uploads=uploads,
     )
@@ -197,6 +225,38 @@ def _revision_text(root: Path, revision: str, path: str) -> str:
         return processes.git(root, "show", f"{revision}:{path}")
     except (processes.ProcessError, UnicodeError) as exc:
         raise ForgeReleaseError(f"cannot read {path} at {revision}: {exc}") from exc
+
+
+def _dokuwiki_title(root: Path, revision: str, version: str, path: Path) -> str:
+    """Check the ZIP against the tagged descriptor and preserve the name's case."""
+    files = processes.git(
+        root, "ls-tree", "--name-only", revision, "--", *DOKUWIKI_INFO, "VERSION"
+    ).splitlines()
+    has_version = "VERSION" in files
+    if has_version:
+        files.remove("VERSION")
+    if len(files) != 1:
+        raise ForgeReleaseError("the tag must contain one DokuWiki descriptor")
+    descriptor = files[0]
+    info = _revision_text(root, revision, descriptor)
+    base, stated = dokuwiki.parse_info(info)
+    archive = artifacts.inspect(path)
+    problems = artifacts.check([archive], version=version, names=[base])
+    if stated != version or f"{base}/{descriptor}" not in archive.members:
+        problems.append(f"the ZIP must match {descriptor} at the tag")
+    if has_version != (f"{base}/VERSION" in archive.members):
+        problems.append("the ZIP must match the presence of VERSION at the tag")
+    if problems:
+        raise ForgeReleaseError("\n".join(problems))
+    for line in info.removeprefix("\ufeff").splitlines():
+        fields = line.split()
+        if (
+            len(fields) >= 2
+            and fields[0] == "name"
+            and fields[1].lower() == base.lower()
+        ):
+            return f"{fields[1]} {version}"
+    return f"{base} {version}"
 
 
 def _notes(

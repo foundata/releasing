@@ -42,6 +42,10 @@ When a manifest supplies `repository` or `sourceRevision`, they must match the
 declared repository and the local release tag's commit. Omitting these optional
 fields remains supported; an explicit mismatch is always a refusal.
 
+[DokuWiki releases](./dokuwiki.md#publish) require the build's `artifacts.json`,
+including repository, version, revision and one ZIP. The command checks the ZIP
+against the descriptor in the tagged commit before uploading.
+
 The release tag must already exist on the forge. The write passes
 `--verify-tag` to `gh`, so forgetting to push the tag fails instead of creating
 a new tag at the default branch. Run `release push` before creating the entry.

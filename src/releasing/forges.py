@@ -11,6 +11,7 @@ Nothing in this module performs network access.
 """
 
 from dataclasses import dataclass
+from urllib.parse import quote
 
 from releasing.config import ReleaseConfig
 
@@ -51,6 +52,11 @@ class Forge:
     def releases_url(self) -> str:
         """The releases listing."""
         return f"{self.repository_url()}/releases"
+
+    def download_url(self, tag: str, filename: str) -> str:
+        """The public download of a file attached to one release."""
+        path = f"{quote(tag, safe='')}/{quote(filename, safe='')}"
+        return f"{self.releases_url()}/download/{path}"
 
     def raw_base(self, ref: str) -> str:
         """URL base for file contents at ``ref``, used for image destinations."""

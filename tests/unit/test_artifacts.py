@@ -183,9 +183,9 @@ def test_inspect_reads_wheel_sdist_and_collection(tmp_path: Path) -> None:
 
 
 def test_inspect_rejects_unknown_and_unsafe_archives(tmp_path: Path) -> None:
-    (tmp_path / "x.zip").write_bytes(b"")
+    (tmp_path / "x.rar").write_bytes(b"")
     with pytest.raises(ArtifactError, match="not a wheel"):
-        inspect(tmp_path / "x.zip")
+        inspect(tmp_path / "x.rar")
     with pytest.raises(ArtifactError, match="unsafe member"):
         inspect(sdist(tmp_path, symlink=True))
     (tmp_path / "broken-1.0.0.tar.gz").write_bytes(b"not a tarball")

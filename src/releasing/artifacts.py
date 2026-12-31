@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Distribution artifacts: inspect them, check them, record their digests.
 
-Wheels, source distributions, Ansible collection tarballs and Composer
-archives are inspected without extraction. The checks are the ones that caught
-real defects: the version in the metadata and in the file name, relative links
+Wheels, source distributions, Ansible collection tarballs, Composer archives
+and DokuWiki ZIPs are inspected without extraction. The checks cover the
+version in the metadata and in the file name, relative links
 in the description that break on the index, tool caches and bytecode that
 leaked into a published wheel, and unsafe archive members. The manifest
 records the SHA-256 of every file that passed, so what is uploaded and later
@@ -19,6 +19,7 @@ import re
 import stat
 import tarfile
 import zipfile
+import zlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -32,8 +33,8 @@ from packaging.utils import (
 )
 from packaging.version import InvalidVersion, Version
 
-from releasing import markdown
-from releasing.config import is_archive_prefix
+from releasing import dokuwiki, markdown
+from releasing.config import DOKUWIKI_INFO, is_archive_prefix
 
 SCHEMA_VERSION = 1
 MANIFEST = "artifacts.json"
@@ -72,8 +73,8 @@ class ArtifactError(ValueError):
 class Artifact:
     """What an archive says about itself: kind, name, version, description, members.
 
-    ``prefix`` is the one directory every member of a Composer archive lies
-    below, and empty for the other kinds. A Composer archive's ``version`` is
+    ``prefix`` is the directory holding a Composer package or DokuWiki
+    extension, and empty for the other kinds. A Composer archive's ``version`` is
     the one its ``composer.json`` states without a leading ``v``, and empty
     when that file states none.
     """
@@ -88,13 +89,16 @@ class Artifact:
 
 
 def inspect(path: Path) -> Artifact:
-    """Read the metadata and member list of a wheel or a distribution tarball."""
+    """Read the metadata and member list of a distribution archive."""
     if path.suffix == ".whl":
         return _inspect_wheel(path)
+    if path.suffix == ".zip":
+        return _inspect_dokuwiki(path)
     if path.name.endswith(".tar.gz"):
         return _inspect_tarball(path)
     raise ArtifactError(
-        f"{path.name}: not a wheel, sdist, collection tarball or Composer archive"
+        f"{path.name}: not a wheel, sdist, collection tarball, Composer archive "
+        "or DokuWiki ZIP"
     )
 
 
@@ -127,7 +131,9 @@ def check(
             problems.append(f"{where}: file name does not carry version {version}")
         for member in artifact.members:
             problems.extend(f"{where}: {reason}" for reason in _member_problems(member))
-        if not composer and (artifact.kind != "wheel" or artifact.description):
+        if artifact.kind not in {"composer", "dokuwiki"} and (
+            artifact.kind != "wheel" or artifact.description
+        ):
             problems.extend(
                 f"{where}: {reason}" for reason in _description_problems(artifact)
             )
@@ -142,6 +148,9 @@ def check(
 def _filename_has_version(artifact: Artifact, expected: str) -> bool:
     """Compare the version field using the artifact kind's filename format."""
     filename = artifact.path.name
+    if artifact.kind == "dokuwiki":
+        suffix = f"-{expected}.zip"
+        return filename.endswith(suffix) and len(filename) > len(suffix)
     if artifact.kind == "composer":
         # The directory, then the tag, which ends in the version whatever
         # tag-format puts before it: v2.3.0 carries 2.3.0, v12.3.0 does not.
@@ -194,6 +203,29 @@ class Manifest:
     artifacts: tuple[ManifestEntry, ...]
     created: str
     ansible_sanity: AnsibleSanity | None = None
+
+
+def dokuwiki_filename(name: str, version: str) -> str:
+    """Name the DokuWiki release asset after the repository and release date."""
+    return f"{name}-{version}.zip"
+
+
+def check_dokuwiki_manifest(manifest: Manifest, repository: str, version: str) -> None:
+    """Require one dated ZIP tied to the expected repository and a Git commit."""
+    if not dokuwiki.is_date(version) or manifest.version != version:
+        raise ArtifactError(
+            f"expected DokuWiki release date {version!r}, manifest states "
+            f"{manifest.version!r}"
+        )
+    if manifest.repository != repository:
+        raise ArtifactError(
+            f"expected repository {repository!r}, manifest states {manifest.repository!r}"
+        )
+    if not re.fullmatch(r"[a-f0-9]{40}", manifest.source_revision or ""):
+        raise ArtifactError("the DokuWiki manifest needs a full source revision")
+    expected = dokuwiki_filename(repository.partition("/")[2], version)
+    if [entry.filename for entry in manifest.artifacts] != [expected]:
+        raise ArtifactError(f"the DokuWiki manifest must list only {expected}")
 
 
 def sha256_file(path: Path) -> str:
@@ -468,8 +500,13 @@ def _manifest_name_problems(filenames: Iterable[str]) -> list[str]:
     return problems
 
 
-def verify_manifest(manifest: Manifest, directory: Path) -> list[str]:
-    """Report unsafe names or files that escape, are missing, altered or unlisted."""
+def verify_manifest(
+    manifest: Manifest, directory: Path, *, dokuwiki_zip: bool = False
+) -> list[str]:
+    """Report unsafe names or files that escape, are missing, altered or unlisted.
+
+    Only DokuWiki projects count unlisted ZIP files as extra distributions.
+    """
     problems = _manifest_name_problems(entry.filename for entry in manifest.artifacts)
     if problems:
         return problems
@@ -498,7 +535,11 @@ def verify_manifest(manifest: Manifest, directory: Path) -> list[str]:
         if (
             path.name not in listed
             and path.name != MANIFEST
-            and (path.suffix == ".whl" or path.name.endswith(".tar.gz"))
+            and (
+                path.suffix == ".whl"
+                or path.name.endswith(".tar.gz")
+                or (dokuwiki_zip and path.suffix == ".zip")
+            )
         ):
             problems.append(f"{path.name}: not in the manifest")
     return problems
@@ -555,6 +596,69 @@ def _inspect_wheel(path: Path) -> Artifact:
         raise ArtifactError(f"cannot read wheel {path}: {exc}") from exc
     name, version, description = _parse_metadata(text, path)
     return Artifact(path, "wheel", name, version, description, tuple(members))
+
+
+def _inspect_dokuwiki(path: Path) -> Artifact:
+    """Read one extension's metadata, checking the same paths users install."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            members = tuple(archive.namelist())
+            _check_zip_members(archive, path)
+            descriptors = [
+                name
+                for name in members
+                if name.count("/") == 1 and name.partition("/")[2] in DOKUWIKI_INFO
+            ]
+            if len(descriptors) != 1:
+                raise ArtifactError(
+                    f"{path.name}: expected one plugin.info.txt or template.info.txt "
+                    "under the extension directory"
+                )
+            descriptor = descriptors[0]
+            try:
+                base, version = dokuwiki.parse_info(archive.read(descriptor).decode())
+                site = f"{base}/VERSION"
+                if site in members:
+                    stated = dokuwiki.parse_version(archive.read(site).decode())
+                    if stated != version:
+                        raise ValueError(f"{site} states {stated}, expected {version}")
+            except ValueError as exc:
+                raise ArtifactError(f"{path.name}: {descriptor}: {exc}") from exc
+            if not all(name.startswith(f"{base}/") for name in members):
+                raise ArtifactError(f"{path.name}: every member must lie under {base}/")
+            broken = archive.testzip()
+            if broken is not None:
+                raise ArtifactError(f"{path.name}: corrupt ZIP member {broken}")
+    except (
+        OSError,
+        EOFError,
+        RuntimeError,
+        UnicodeError,
+        zipfile.BadZipFile,
+        zlib.error,
+    ) as exc:
+        raise ArtifactError(f"cannot read DokuWiki ZIP {path}: {exc}") from exc
+    return Artifact(path, "dokuwiki", base, version, "", members, prefix=base)
+
+
+def _check_zip_members(archive: zipfile.ZipFile, path: Path) -> None:
+    """Reject ambiguous ZIP paths before selecting metadata by name."""
+    seen: set[str] = set()
+    for info in archive.infolist():
+        name = info.orig_filename
+        member = name.removesuffix("/")
+        if (
+            name != info.filename
+            or "\\" in name
+            or ":" in name
+            or any(part in {"", ".", ".."} for part in member.split("/"))
+            or stat.S_IFMT(info.external_attr >> 16)
+            not in {0, stat.S_IFDIR if info.is_dir() else stat.S_IFREG}
+        ):
+            raise ArtifactError(f"{path.name}: unsafe ZIP member {name!r}")
+        if member in seen:
+            raise ArtifactError(f"{path.name}: duplicate ZIP member {member!r}")
+        seen.add(member)
 
 
 def _inspect_tarball(path: Path) -> Artifact:
