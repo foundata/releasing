@@ -5,22 +5,18 @@ SPDX-FileCopyrightText: foundata GmbH <https://foundata.com>
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-Release helpers for projects that publish from a Git-tracked source tree.
+The `releasing` Python package installs the `release` command for maintainers
+who publish software from Git. Use its subcommands to check versions, prepare a
+changelog, build from a commit, tag it and verify what users can download. Your
+project sets the order of those steps and runs its own tests.
 
 > **Important:** This tooling is built for foundata's own release processes. You
 > are welcome to use it but requests to adapt our toolset to different release
 > policies or processes are out of scope.
 
-Components and tools:
-
-- **`release`: one command for error-prone steps around a release:** version
-  sites, changelogs, artifacts, tags, the push, the upload, the forge's release
-  entry, post-publish verification, and the repository Markdown a package index
-  needs. Each step is one subcommand; the order of steps stays in each project's
-  own procedure.
-- **`tools/`: small helpers for maintainers:** reviewing unpushed commit
-  messages, and keeping the Markdown configuration of many repositories in
-  step. They run from a clone; see [Repository tools](#repository-tools).
+To work on `releasing` itself, see the [development guide](./DEVELOPMENT.md).
+The [repository tools](#repository-tools) for reviewing commits and maintaining
+Markdown configuration run from a clone.
 
 <!-- rumdl-disable MD033 -->
 <!-- HTML for consistent rendering across limited platform parsers -->
@@ -40,6 +36,7 @@ Components and tools:
 ## Table of contents<a id="toc"></a>
 
 - [Installation](#installation)
+- [Release guides](#release-guides)
 - [Commands](#commands)
   - [`release`](#release)
 - [Output](#output)
@@ -54,101 +51,138 @@ Components and tools:
 
 [![PyPI package version](https://img.shields.io/pypi/v/releasing.svg?logo=pypi)](https://pypi.org/project/releasing)
 
-Add it to a development dependency group of the project that releases:
+Use Python 3.11 through 3.14. For recurring releases, add `releasing` to your
+project's development dependencies in `pyproject.toml`. If you already have a
+`dev` group, append `"releasing"` to it.
 
 ```toml
 [dependency-groups]
 dev = ["releasing"]
 ```
 
-Run it without installing anything into the project:
+With uv, run `uv run release --version` to check the installed version. To
+explore the commands without adding a dependency, run the tool directly from
+Git.
 
 ```sh
 uvx --from git+https://github.com/foundata/releasing release --help
 ```
 
-Python 3.11 to 3.14 are supported. The minimum is 3.11 rather than the 3.12
-baseline of the foundata Python guide because the package is a development
-dependency of projects that target Debian 12, which ships Python 3.11.
+The minimum is Python 3.11 because some projects use this package on Debian 12,
+which ships 3.11. The foundata Python guide normally uses 3.12 as its baseline.
+
+
+## Release guides<a id="release-guides"></a>
+
+Choose the procedure that matches how users get your software.
+
+- [Python package](./docs/python-packages.md) builds a source distribution and a
+  wheel for PyPI.
+- [Ansible collection](./docs/ansible-collections.md) uses antsibull-changelog
+  and publishes a collection tarball to Ansible Galaxy.
+- [Composer package](./docs/composer-packages.md) notifies Packagist of the tag.
+  The GitHub release hosts the archive and checksum.
+- [Source repository](./docs/source-repositories.md) releases the code at a Git
+  tag without building or uploading a package.
+
+Each guide uses a [release declaration](./docs/config.md) to describe the
+project. Put it in exactly one place, either the `[tool.releasing]` table in
+`pyproject.toml` or the top level of `releasing.toml` or `.releasing.toml`. Once
+you have a declaration, check it from the project root.
+
+```sh
+uv run release config check
+```
+
+The check prints the effective settings, including defaults. Confirm the
+repository, package index and version files before making changes. The check
+fails if a declared file is missing.
 
 
 ## Commands<a id="commands"></a>
 
 ### `release`<a id="release"></a>
 
-Project-aware subcommands read the release declaration, one table in
-`pyproject.toml`, `releasing.toml` or `.releasing.toml`. Markdown preparation
-and explicit-version artifact operations also work independently; see
-[The release declaration](./docs/config.md).
+The command reference uses `release` directly. With a project dependency, prefix
+each command with `uv run`.
 
-- `release config check`: validate the declaration and every file it names,
-  and print the effective values.
-- `release version check` and `release version bump`: every declared
-  version site, the lockfile, lockstep pins and the tag agree, or move them all
-  to a new version. See [Version sites](./docs/version.md).
-- `release changelog check`, `show` and `release`: Keep a Changelog
-  sections, dates and links are consistent, one section is printed for a
-  release description, or the unreleased entries become a dated section. See
-  [Changelog sections](./docs/changelog.md).
-- `release build`: export a committed revision, prepare the index Markdown
-  inside that export, build, check and record a manifest. Ansible builds also
-  require passing sanity sessions on that commit. See
-  [Building from an exported revision](./docs/build.md).
-- `release tag create`, `check` and `delete`: a guarded annotated tag, and a
-  deletion that stays legal only while no release exists. See
-  [Release tags](./docs/tag.md).
-- `release status`: report which steps of a release are done, pending or
-  broken. See [Where a release stands](./docs/status.md).
-- `release push`: publish the release branch and its tag together, after
-  re-checking both. See [Publishing the branch and the tag](./docs/push.md).
-- `release publish`: upload exactly the files a manifest names, refusing any
-  other file beside them. See [Uploading what was validated](./docs/publish.md).
-- `release forge release-create`: create the forge's release entry from the
-  changelog and the manifest. See
-  [The forge's release entry](./docs/forge-release.md).
-- `release verify`: check that the index serves the validated files and the
-  forge reports the tag as latest. For PyPI, also check that an isolated install
-  reports the version. For a project that publishes no artifact, check the
-  remote release tag and the forge's latest release. For Packagist, check the
-  commit it lists for the tag and the files the forge release carries. See
-  [Verifying a published release](./docs/verify.md).
-- `release artifacts check`, `manifest` and `verify`: distributions carry
-  the right version, a description without relative links and no litter; their
-  digests are recorded and later compared. See [Artifacts](./docs/artifacts.md).
-- `release markdown prepare`: rewrite repository-relative link and image
-  destinations to absolute URLs without reformatting the document, and
-  optionally replace Mermaid diagrams with images. See
-  [Preparing Markdown for package indexes](./docs/markdown.md).
-- `release markdown requirements check`, `assign`, `list` and `unlabeled`:
-  validate stable requirement identifiers, assign new ones, export an inventory
-  or review unlabeled items. See
-  [Maintaining requirement identifiers](./docs/requirements.md).
-- `release quay description-set`: publish the README of a tag as the
-  description of Quay repositories, free of the raw HTML that Quay shows as
-  text or drops, and read it back. See
-  [The Quay repository description](./docs/quay.md).
 
-The end-to-end order is in
-[Releasing a Python package](./docs/python-packages.md),
-[Releasing an Ansible collection](./docs/ansible-collections.md),
-[Releasing a Composer package](./docs/composer-packages.md) and
-[Releasing a source repository](./docs/source-repositories.md).
+#### Prepare a release<a id="prepare"></a>
+
+- `release config check` validates the [declaration](./docs/config.md) and
+  checks that the files it names exist.
+- `release version check` compares the [version sites](./docs/version.md),
+  lockfile, dependency pins and any release tag on the current commit.
+  `release version bump` updates version sites, lockstep pins and the lockfile.
+  Tagging is a separate step.
+- `release changelog check` validates [changelog sections](./docs/changelog.md),
+  dates and links. Use `show` to print release notes and `release` to turn
+  unreleased entries into a dated section. For collections using
+  antsibull-changelog, the commands work with its release data.
+- `release build` [exports a commit](./docs/build.md), prepares Markdown for the
+  index where applicable, builds and checks the files, then records their
+  digests and revision in a manifest. Ansible builds require passing sanity
+  sessions on that commit.
+- `release artifacts check`, `manifest` and `verify`
+  [inspect distributions](./docs/artifacts.md), record digests and compare them
+  later. Checks include versions, relative links in package descriptions and
+  unwanted files. Supply `--version` to run `check` or `manifest` without a
+  declaration. `verify` always works from the manifest.
+
+
+#### Tag and publish<a id="publish"></a>
+
+- `release tag create` creates an annotated [release tag](./docs/tag.md). Use
+  `check` to validate it. By default, `delete` removes the local and remote tags
+  and refuses if a GitHub release exists.
+- `release push` [checks the branch and tag](./docs/push.md), then pushes the
+  branch first and the tag second.
+- `release publish` [uploads the validated files](./docs/publish.md) to PyPI or
+  Galaxy. It refuses missing, changed or extra files. For Packagist it sends a
+  notification without uploading files.
+- `release forge release-create` creates the
+  [GitHub release](./docs/forge-release.md) from the tagged changelog and
+  attaches the manifest and its files when supplied.
+
+
+#### Check progress and results<a id="progress"></a>
+
+- `release status` reports [where a release stands](./docs/status.md). It
+  distinguishes unfinished steps from errors and services it could not reach.
+- `release verify` [checks the published release](./docs/verify.md) against the
+  manifest and checks that GitHub lists the tag as the latest release. For PyPI,
+  it also tests an isolated installation. For a source repository, it checks the
+  remote tag and latest release. For Composer, it checks the commit on Packagist
+  and, with a manifest, the GitHub release assets.
+
+
+#### Maintain documentation<a id="documentation"></a>
+
+These commands work without a release declaration.
+
+- `release markdown prepare` converts relative links and image paths to absolute
+  URLs [for package indexes](./docs/markdown.md) without reformatting the
+  document. It can also replace Mermaid diagrams with images.
+- `release markdown requirements check`, `assign`, `list` and `unlabeled`
+  validate [requirement identifiers](./docs/requirements.md), assign new ones,
+  export an inventory or list items without IDs.
+- `release quay description-set` publishes a README from a tag, branch or commit
+  as the [Quay repository description](./docs/quay.md). It strips raw HTML that
+  Quay would display as text or discard, then reads the description back.
 
 
 ## Output<a id="output"></a>
 
-Every command sends its result to stdout and its progress to stderr, so
-output can be redirected without knowing which command is in hand.
+Redirect stdout to save a result, such as a changelog section or manifest JSON.
+Progress goes to stderr, including commands that change files or publish content
+and requests to a forge or package index.
 
-Stdout carries what the command produced: the tag it created, the files it
-built, the changelog section, the manifest JSON or the report. Checks can
-produce results too: `config check` prints the effective configuration,
-`version check` prints the version, and `artifacts check` prints a summary per
-artifact. Checks without result data leave stdout empty. Every check
-communicates success or failure through its exit status.
+Some checks also print results. `config check` prints the effective settings,
+`version check` prints the version and `artifacts check` prints a summary per
+file. Checks with no result data leave stdout empty. Use the exit status to
+decide whether a check passed.
 
-Stderr carries what happened on the way: what is being done, every command
-that changed something, and every request to a forge or an index.
+In this example, only the final line, `v2.2.0`, goes to stdout.
 
 ```console
 $ release tag create 2.2.0 --manifest ../dist-2.2.0/artifacts.json
@@ -167,20 +201,18 @@ the progress on stderr. It never suppresses an error. Redirecting stderr with
 `2>/dev/null` discards errors as well as progress. Use `2>&1 | tee release.log`
 to keep both streams together.
 
-Every command that changes something accepts `--dry-run`: it reports what it
-would do, marks the commands it would run, and changes nothing. A command that
-only reads does not offer the flag.
+Use `--dry-run` on commands that make changes to preview their actions and see
+which commands they would run. Checks can still contact remote services.
+Read-only commands omit this flag.
 
-Every command exits with `0` on success, `1` when a check or operation fails
-and `2` on invalid usage.
+The exit status is `0` for success, `1` for a failed check or operation and `2`
+for invalid usage.
 
 
 ## Repository tools<a id="repository-tools"></a>
 
-This repository also carries small helpers for recurring work before a release
-and for maintaining several projects at once. They live in
-[`tools/`](./tools/) and are not part of the installed package; run them from a
-clone of this repository.
+Run these helpers from a clone of this repository. The Python package excludes
+[`tools/`](./tools/).
 
 - [`git-review-unpushed.sh`](./tools/git-review-unpushed.sh): visit the
   commits the current branch has not pushed yet, oldest first, and edit their
@@ -189,7 +221,7 @@ clone of this repository.
 - [`markdown-config-drift.sh`](./tools/markdown-config-drift.sh): compare every
   repository's `.rumdl.toml` with the one the foundata Markdown guide shows,
   name the stale copies, and with `-w` rewrite them. See
-  [Setup and checks](./DEVELOPMENT.md#setup-and-checks).
+  [Markdown configuration](./DEVELOPMENT.md#markdown-config).
 
 
 ## Releasing this package<a id="releasing-this-package"></a>

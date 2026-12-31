@@ -5,45 +5,162 @@ SPDX-FileCopyrightText: foundata GmbH <https://foundata.com>
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-The repository is the `releasing` Python package: the `release` command and the
-`releasing` import package under `src/`. One module per release step, with
-`markdown`, `requirements`, `changelog`, `version`, `config` and `artifacts`
-free of Git, network and subprocess use so they also work inside an exported
-tree. Python 3.11 to 3.14 are supported; the 3.11 floor exists for consumers
-that target Debian 12. Use `uv` for development environments and for running the
-command.
+Use this guide to change, test and release the `releasing` Python package and
+its `release` command. To release another project, start with the
+[release guides](./README.md#release-guides).
+
+The package supports Python 3.11 through 3.14. Projects targeting Debian 12 need
+Python 3.11.
+
 
 ## Table of contents<a id="toc"></a>
 
-- [Glossary](#glossary)
 - [Setup and checks](#setup-and-checks)
+  - [Release checks](#release-checks)
+  - [Markdown configuration](#markdown-config)
+- [Glossary](#glossary)
 - [Shell checks](#shell-checks)
 - [Checking on Windows](#checking-on-windows)
 - [Dependencies](#dependencies)
+  - [Markdown parsing](#markdown-parsing)
+  - [Changing dependency versions](#dependency-versions)
 - [Coverage](#coverage)
 - [Test layout](#test-layout)
+  - [Unit and integration tests](#test-suites)
+  - [Fixtures](#fixtures)
+  - [Portable tests](#portable-tests)
+  - [Markdown tests](#markdown-tests)
 - [Corpus maintenance](#corpus-maintenance)
 - [Releases](#releases)
+  - [Recovering an interrupted release](#recovery)
+  - [Updating consuming projects](#consumers)
 - [Licensing and commits](#licensing-and-commits)
+
+## Setup and checks<a id="setup-and-checks"></a>
+
+Run these commands from the repository root with Git and uv on your path. On
+Windows, follow [Checking on Windows](#checking-on-windows) first. On Linux,
+create the development environment and run the unit tests.
+
+```sh
+uv sync --locked --python 3.11
+uv run --locked pytest tests/unit
+```
+
+`uv sync` installs the package in editable mode. Run
+`uv run --locked release --help` to try the command with your changes. The
+`--locked` flag prevents uv from running against a stale lockfile.
+
+While working, run the checks relevant to your change. The full test suite
+builds sample projects and workspaces in temporary directories. It never uploads
+artifacts or runs another project's release checks.
+
+```sh
+uv run --locked ruff format --check .
+uv run --locked ruff check .
+uv run --locked mypy
+uv run --locked mypy --platform win32
+uv run --locked python tests/check_markdown.py
+uv run --locked pytest --cov --cov-report=term-missing
+uv run --locked --python 3.11 pytest
+uv run --locked --python 3.12 pytest
+uv run --locked --python 3.13 pytest
+uv run --locked --python 3.14 pytest
+uv run --locked --isolated --python 3.11 python tests/check_dependency_floors.py
+git diff --check
+```
+
+Run the commands above sequentially. Selecting a different Python version for
+the shared development environment replaces it. The dependency floor check uses
+its own isolated environment.
+
+Apply Python lint fixes before formatting.
+
+```sh
+uv run --locked ruff check --fix .
+uv run --locked ruff format .
+uv run --locked python tests/check_markdown.py --format
+```
+
+The last command formats all Markdown covered by the
+[Markdown check](#markdown-config). Review the diff before committing.
+
+
+### Release checks<a id="release-checks"></a>
+
+Before a release, run [`scripts/release-check.sh`](./scripts/release-check.sh)
+on Linux with Bash, Git, uv, ShellCheck, shfmt and checkbashisms available.
+Commit or stash tracked changes first. The script checks tracked files against
+`HEAD` and uses `uv python install` to ensure the selected interpreters are
+available.
+
+```sh
+scripts/release-check.sh            # the full release gate
+scripts/release-check.sh 3.12       # limit the matrix while iterating
+```
+
+The script runs the following checks in order and stops at the first failure.
+
+1. Check the release declaration, version and changelog, then run Ruff, mypy
+   (including the Windows target), the Markdown check and shell checks once.
+2. Run pytest in an isolated environment for each selected Python version. The
+   default matrix covers 3.11 through 3.14.
+3. Test the [minimum dependency versions](#dependencies) on Python 3.11, even if
+   you selected a different interpreter for the matrix.
+4. Build the committed revision once with `release build`. Install the wheel in
+   a fresh environment for each selected interpreter and test it outside the
+   checkout. The installed package must report the declared version. Its command
+   must accept both distributions and reject a wheel with a relative README
+   link.
+
+The script removes its temporary build on exit. [Release step 4](#releases)
+builds the files you publish from the subsequent release preparation commit.
+
+
+### Markdown configuration<a id="markdown-config"></a>
+
+`tests/check_markdown.py` runs rumdl with [`.rumdl.toml`](./.rumdl.toml)
+explicitly so other configurations cannot affect the result. It excludes
+`tests/fixtures` because formatting the corpus snapshots or their expected
+output would invalidate the comparisons.
+
+The file matches the configuration in the foundata Markdown guide.
+`tests/unit/test_dependencies.py` compares them byte for byte when the
+guidelines checkout is beside this repository or at `FOUNDATA_GUIDELINES`.
+Otherwise the test skips.
+
+When the guide changes, use
+[`tools/markdown-config-drift.sh`](./tools/markdown-config-drift.sh) to find
+stale copies across foundata repositories. The container drill checks its own
+copy in `hack/check.sh` using the same checkout convention. Ansible collections
+and skeletons lack that check.
+
+```sh
+tools/markdown-config-drift.sh            # every repository beside this one
+tools/markdown-config-drift.sh -t ~/git   # somewhere else
+tools/markdown-config-drift.sh -w         # rewrite the stale copies
+```
+
+`-w` overwrites each stale copy with the guide's block and keeps the file's
+mode; it commits nothing, so each repository's commit stays a deliberate step.
+
+Directories named `tmp`, `.nox`, `.tox`, `.venv` and `node_modules` are
+skipped wherever they are, because scratch clones and tool build trees keep
+copies nobody maintains; `-x DIR` skips another directory, given relative to
+the searched one. The command exits `1` when a copy drifted and prints each
+one, `2` on invalid usage.
 
 ## Glossary<a id="glossary"></a>
 
-Vocabulary that recurs in the code and the docs and does not explain itself
-from `--help`.
-
-- **Forge**: where the source lives. It owns the tags, the release entries and
-  the URLs a prepared README points at. GitHub today; the `forge` key selects
-  it.
-- **Index**: where an artifact is published. PyPI or Ansible Galaxy; the
-  `index` key selects it, and `none` means the project publishes no artifact.
-  Packagist is an index too, but one that reads the repository at the tag
-  rather than receiving the artifact, so publishing there is a notification.
-- **Ecosystem**: which build tool and which defaults apply, `python`,
-  `ansible-collection`, `composer` or `source-repository`. It sets `index`,
-  `version-files` and the changelog format unless the declaration overrides
-  them. A source repository builds nothing and is released as its tag. A
-  Composer package builds an archive of its tagged tree, which only the forge
-  release serves.
+- **Forge** hosts the source, tags and release entries. Prepared README links
+  point there. The `forge` key currently supports GitHub.
+- **Index** tells `release` where users get a package. PyPI and Ansible Galaxy
+  accept uploads. Packagist reads the repository at the tag after a
+  notification. Set `index` to `none` for a tag-only release.
+- **Ecosystem** selects the build tool and defaults for `index`, `version-files`
+  and the changelog format. The choices are `python`, `ansible-collection`,
+  `composer` and `source-repository`. A Composer archive goes on the forge
+  release. A source repository needs only the tagged tree.
 - **Declaration**: the `[tool.releasing]` table in `pyproject.toml`, or the
   same keys at the top level of a `releasing.toml` or `.releasing.toml`. Every
   project-aware command reads it; see
@@ -55,9 +172,8 @@ from `--help`.
   their SHA-256 digests, the version and the revision they came from. It
   decides what is uploaded and what is compared afterwards.
 
-A published artifact takes its name from the packaging metadata on the index
-side, never from the repository it was built in. The forge name and the
-published name are allowed to differ, and usually do:
+Package names come from packaging metadata and can differ from repository names.
+When checking an artifact, start with the packaging metadata for its ecosystem.
 
 |                 Repository (forge)                  |                       Packaging metadata                        | Published as |
 | :-------------------------------------------------- | :-------------------------------------------------------------- | :----------- |
@@ -76,87 +192,11 @@ cannot contain a hyphen, so `foundata-apache_httpd` splits back at the first
 one without ambiguity.
 
 
-## Setup and checks<a id="setup-and-checks"></a>
-
-[`scripts/release-check.sh`](./scripts/release-check.sh) runs everything in this
-section and under "Shell checks" on every supported Python version, then builds
-the distributions with `release build` and smoke-tests the installed wheel.
-Outside the checkout, each installed command must accept the built wheel and
-source distribution and reject a wheel with a relative README link. Run the
-gate before a release; the individual commands below stay useful while working:
-
-```sh
-scripts/release-check.sh            # the whole gate
-scripts/release-check.sh 3.12       # one interpreter while iterating
-```
-
-```sh
-uv sync --locked --python 3.11
-uv run --locked ruff format --check .
-uv run --locked ruff check .
-uv run --locked mypy
-uv run --locked mypy --platform win32
-uv run --locked python tests/check_markdown.py
-uv run --locked pytest --cov --cov-report=term-missing
-uv run --locked --python 3.11 pytest
-uv run --locked --python 3.12 pytest
-uv run --locked --python 3.13 pytest
-uv run --locked --python 3.14 pytest
-uv run --locked --isolated --python 3.11 python tests/check_dependency_floors.py
-git diff --check
-```
-
-Run these commands sequentially: selecting another Python version replaces the
-development environment. `--locked` refuses to run when `uv.lock` no longer
-matches `pyproject.toml`, so a changed constraint cannot be checked against the
-packages of a stale lock. The checks are local and include real builds of
-temporary sample projects and workspaces. They do not upload artifacts, run
-other projects' release gates or change other projects.
-
-Apply Python lint fixes before formatting:
-
-```sh
-uv run --locked ruff check --fix .
-uv run --locked ruff format .
-uv run --locked python tests/check_markdown.py --format
-```
-
-The Markdown check runs `rumdl` with [`.rumdl.toml`](./.rumdl.toml), a verbatim
-copy of the foundata guide's file; naming it explicitly makes `rumdl` ignore any
-other configuration. `tests/unit/test_dependencies.py` compares the copy with
-the guide byte for byte whenever the guidelines are checked out beside this
-repository, or at `FOUNDATA_GUIDELINES`, and skips where they are not. The
-check covers every Markdown file in the repository except those under
-`tests/fixtures`: the corpus snapshots and their expected output are
-deliberately excluded, because formatting them would invalidate the comparison.
-
-Every other foundata repository commits the same copy. The container drill
-compares it in its own `hack/check.sh`, using the same guide-checkout convention
-as the test above; the Ansible collections and the skeletons have nothing to
-notice a change in the guide.
-[`tools/markdown-config-drift.sh`](./tools/markdown-config-drift.sh) compares
-them all at once, so a guide change is one command away from naming every file
-to refresh:
-
-```sh
-tools/markdown-config-drift.sh            # every repository beside this one
-tools/markdown-config-drift.sh -t ~/git   # somewhere else
-tools/markdown-config-drift.sh -w         # rewrite the stale copies
-```
-
-`-w` overwrites each stale copy with the guide's block and keeps the file's
-mode; it commits nothing, so each repository's commit stays a deliberate step.
-
-Directories named `tmp`, `.nox`, `.tox`, `.venv` and `node_modules` are
-skipped wherever they are, because scratch clones and tool build trees keep
-copies nobody maintains; `-x DIR` skips another directory, given relative to
-the searched one. The command exits `1` when a copy drifted and prints each
-one, `2` on invalid usage.
-
 ## Shell checks<a id="shell-checks"></a>
 
-For the POSIX scripts under `tools/`, use the foundata shell guide's exact
-checks. Both scripts below take the same options:
+Run these checks once for each POSIX script under `tools/`. The release gate
+also checks its own Bash syntax and runs shfmt and ShellCheck in Bash mode on
+`scripts/release-check.sh`.
 
 ```sh
 script='tools/git-review-unpushed.sh' # or tools/markdown-config-drift.sh
@@ -179,42 +219,11 @@ compatibility check.
 
 ## Checking on Windows<a id="checking-on-windows"></a>
 
-The package supports Windows. A run on Windows Server 2025 with Python 3.14 on
-2026-09-23 recorded 714 passed and 19 skipped tests. Development and release
-commands can run on Linux; checking native Windows behavior requires a Windows
-run.
+Run the suite on native Windows before releasing changes to `reporting`,
+`processes` or `_source_export`. Other development and release work can run on
+Linux.
 
-`reporting.program()`, `reporting.render()` and `reporting.wants_colour()` take
-`platform=` instead of reading `sys.platform`, so both sets of rules are
-asserted from any host: the name a program is echoed under, the quoting of a
-command line, and whether the console allows colour. What stays native is
-`_enable_windows_sequences()`, which calls the Windows console API; only a run
-there covers it.
-
-Run the suite on Windows before releasing a change to `reporting`, `processes`
-or `_source_export`. Any Windows host with Git and uv will do, reached however
-you reach one. The work does not have to be pushed first:
-
-```sh
-git bundle create ../releasing.bundle main
-```
-
-Copy that bundle to the host by any means, then, on the host:
-
-```sh
-git clone --branch main releasing.bundle releasing
-cd releasing
-uv run --locked --isolated --python 3.14 python tests/check_windows.py
-```
-
-The Windows entry point refuses non-native hosts and dirty tracked files. It
-runs declaration, formatting, lint, type, Markdown and pytest checks, builds
-from HEAD, then installs and functionally smoke-tests the wheel in a temporary
-environment outside the checkout. Each failed command stops the gate; temporary
-build and installation directories are removed. POSIX shell checks remain part
-of `scripts/release-check.sh` on Linux.
-
-Four things decide whether that run means anything:
+Check the following prerequisites on the Windows host.
 
 - Git and uv must be on `PATH`. The suite starts both as subprocesses, and a
   missing one appears as dozens of fixture errors rather than as a failure.
@@ -229,7 +238,41 @@ Four things decide whether that run means anything:
 - The POSIX-only tests skip, and the shell-review module skips as a whole for
   want of a pseudo-terminal. A clean run reports skips, never errors.
 
+You can test a local commit without pushing it. For a change committed on
+`main`, create a bundle on the development host.
+
+```sh
+git bundle create ../releasing.bundle main
+```
+
+Copy the bundle to Windows and run these commands there.
+
+```sh
+git clone --branch main releasing.bundle releasing
+cd releasing
+uv run --locked --isolated --python 3.14 python tests/check_windows.py
+```
+
+The Windows entry point refuses non-native hosts and dirty tracked files. It
+runs declaration, formatting, lint, type, Markdown and pytest checks, builds
+from HEAD, then installs and functionally smoke-tests the wheel in a temporary
+environment outside the checkout. Each failed command stops the gate; temporary
+build and installation directories are removed. POSIX shell checks remain part
+of `scripts/release-check.sh` on Linux.
+
+Tests on any host can pass `platform=` to `reporting.program()`,
+`reporting.render()` and `reporting.wants_colour()` to exercise program names,
+quoting and color rules. Only native Windows exercises the console API in
+`_enable_windows_sequences()`. A run on Windows Server 2025 with Python 3.14 on
+2026-09-23 recorded 714 passed and 19 skipped tests.
+
+
 ## Dependencies<a id="dependencies"></a>
+
+The import package under [`src/releasing/`](./src/releasing/) has a module for
+each release step. Keep `markdown`, `requirements`, `changelog`, `version`,
+`config` and `artifacts` independent of Git, the network and subprocesses so
+they work in an exported tree.
 
 The direct runtime dependencies are `markdown-it-py`, `packaging`,
 `typing-extensions` and `PyYAML` on every supported Python version.
@@ -241,7 +284,11 @@ needed. Archive, JSON, hashing and HTTP handling use the standard library.
 
 Every question put to a forge or a package index goes through the
 `fetch` module, so one place decides how a request is made: a revalidated GET, a
-bounded wait and one narrated line per request. The parser decides which text is
+bounded wait and one narrated line per request.
+
+### Markdown parsing<a id="markdown-parsing"></a>
+
+`markdown-it-py` decides which text is
 a link, reference definition, code block, code span or HTML region. The private
 `_markdown_syntax` module owns its rule adapter, source coordinates and analysis
 records. It constructs the parser and document for each call and imports no
@@ -260,6 +307,9 @@ complete result before the CLI replaces a file. Its inventory preserves the
 structure consumed by ConClear; it has no dependency on ConClear or a guide
 checkout. The module was migrated from the guidelines script under
 `GPL-3.0-or-later` with the copyright holder's authorization.
+
+
+### Changing dependency versions<a id="dependency-versions"></a>
 
 The adapter uses the parser's rule API, so the dependency is bounded below the
 next major version and a test checks that the installed parser satisfies the
@@ -283,23 +333,26 @@ for versions whose development dependencies cannot be installed there.
 uv run --locked pytest --cov --cov-report=term-missing
 ```
 
-Coverage is measured only for the modules whose tests exercise them in the same
-process, and the threshold is 90%. The command-line layer and everything that
-drives Git, uv or a forge is tested by running the real command in a
-subprocess, which coverage cannot observe: `build.py` reports 17% although
-`tests/integration/test_build.py` performs real exports, real builds and real
-manifest checks. Counting those files would produce a number that says nothing
-about how well they are tested, and a threshold on it would reward replacing
-end-to-end tests with weaker in-process ones. `pyproject.toml` lists the
-excluded files.
+The 90% threshold applies to modules tested in the pytest process. See the
+coverage exclusions in [`pyproject.toml`](./pyproject.toml). The CLI and modules
+that drive Git, uv or a forge run in child processes. For example, `build.py`
+showed only 17% coverage even though `tests/integration/test_build.py` exercises
+real exports, builds and manifest checks.
 
-Measuring the subprocesses is possible in principle, with coverage's parallel
-mode and its start-up hook, but the child processes then write `.coverage`
-files into the trees under test, which breaks the assertions that a build
-leaves the working tree untouched, for a number that would say no more than
-the current one.
+Keep these end-to-end tests when changing the CLI. Enabling coverage's parallel
+mode and startup hook would write `.coverage` files into the projects under test
+and break checks that builds leave the working tree untouched.
+
 
 ## Test layout<a id="test-layout"></a>
+
+Tests import the installed package and use temporary directories. They leave
+checked-in fixtures unchanged. Once dependencies are available, the suite needs
+Git and uv but no network, existing Git checkout or sibling repository. Install
+Dash for the full commit-review compatibility matrix.
+
+
+### Unit and integration tests<a id="test-suites"></a>
 
 - `tests/unit/`: fixture transformations, parser boundaries and validation
   errors.
@@ -318,6 +371,10 @@ the current one.
 - `tests/integration/test_composer_build.py`: real Composer builds of a
   temporary repository, including byte-identical rebuilds under another
   temporary directory, umask and `tar.umask`.
+
+
+### Fixtures<a id="fixtures"></a>
+
 - `tests/fixtures/cases.json`: small reviewed inputs and exact expected output.
 - `tests/fixtures/packagist/`: Packagist's Composer 2 metadata for
   `foundata/identity_from_directory`, recorded from
@@ -331,25 +388,17 @@ the current one.
 - `tests/fixtures/corpus/`: 21 project README snapshots, the reviewed expected
   output of both modes and of the stripped form, and their provenance.
 
-Tests that need a symbolic link, a device file, a permission bit or a path
-Windows cannot name carry `POSIX_ONLY` from `tests/support.py` and skip
-elsewhere. Fixtures are written through `write_lf()`, because Python ends a line
-with CRLF on Windows and a fixture written that way would put those bytes into
-the commit a test reads back. Output is compared through `captured()`, which
-reads a captured stream as text with the platform's line endings normalized,
-because Python ends a line with CRLF on Windows; the paths whose exact bytes are
-the contract are still compared as bytes.
 
-Tests import the installed package (`uv sync` installs it in editable mode)
-and use temporary directories; they never edit checked-in fixtures. The complete
-suite requires Git and `uv`, but no network, existing Git checkout or sibling
-repository. Dash is also needed for the full
-commit-review compatibility matrix. Pure transformation tests can run
-separately:
+### Portable tests<a id="portable-tests"></a>
 
-```sh
-uv run --locked pytest tests/unit
-```
+Use `POSIX_ONLY` from `tests/support.py` for tests that require symbolic links,
+device files, permission bits or paths Windows cannot represent. Write fixtures
+with `write_lf()` so Windows line endings do not change bytes committed to test
+repositories. Use `captured()` to normalize captured text across platforms.
+Compare bytes directly wherever exact bytes are part of the contract.
+
+
+### Markdown tests<a id="markdown-tests"></a>
 
 CLI tests run `python -I -m releasing markdown prepare` with an empty program
 search path, proving that transformation does not invoke Git or external
@@ -382,16 +431,16 @@ exceptions. `expected-stripped.md` holds the form a Quay description gets
 (`--collapse-header --strip-html --absolute-anchors`); ansible-docsmith and
 scanmole have none, because stripping refuses their HTML screenshots.
 
-The expectations are a change detector, not the authority on correctness. They
-were first produced by the shell script this package replaces, then audited
-against the current rules: none of the 42 files contains a repository-relative
-destination, and the current implementation reproduces each one exactly.
-Correctness is established elsewhere: `tests/fixtures/cases.json` and the
-mixed-content fixtures cover the behaviour that deliberately departs from the
-old shell script, and the renderer tests prepare each corpus README afresh and
-assert on the rendered HTML without consulting the frozen files. Changing an
-expectation is therefore a deliberate fixture change, reviewed in the commit
-that changes the behaviour.
+Use the frozen outputs to spot changes. The original shell script produced the
+42 expectations for the two main modes. Review confirmed that none contains a
+repository-relative destination, and the current implementation reproduces all
+42.
+
+Check correctness independently. `tests/fixtures/cases.json` and the
+mixed-content fixtures cover intentional differences from the old script.
+Renderer tests prepare each README afresh and check the HTML without consulting
+frozen output. Review any expectation change in the same commit as the behavior
+change.
 
 To deliberately refresh the snapshots from a directory containing those
 repositories:
@@ -416,29 +465,29 @@ A release of this package consists of:
 - one GitHub release for that tag
 - the source distribution and the wheel published on PyPI for that version.
 
-The maintainer performing a release needs an authenticated `gh` installation,
-an authorized PyPI publishing identity and push access to `origin`.
+Use one Bash session from the repository root for the steps below. The hidden
+token prompt uses Bash's `read -rs`. You need the
+[release check tools](#release-checks), an authenticated GitHub CLI (`gh`), push
+access to `origin` and an authorized PyPI publishing identity. Follow the
+[Windows checks](#checking-on-windows) when they apply.
 
-The package releases itself: every `release` command below runs this working
-tree's own code through its editable install, so a defect in the release path
-shows up here before it reaches a consumer. The declaration is the
-`[tool.releasing]` table in `pyproject.toml`; it names the repository only,
-because the version lives in `pyproject.toml` alone and `releasing.__version__`
-reads it from the installed distribution metadata. There is no second version
-site to edit.
+Each `release` command runs the code in this checkout through the editable
+install. Releasing the package this way helps catch defects before they reach
+consumers. The declaration is the `[tool.releasing]` table in `pyproject.toml`;
+it names the repository only, because the version lives in `pyproject.toml`
+alone and `releasing.__version__` reads it from the installed distribution
+metadata. There is no second version site to edit.
 
-Release only a clean, committed revision. The build output goes to a temporary
-directory. Step 7 attaches the manifest and both distributions to the GitHub
-release and PyPI serves the same bytes, so nothing in that directory needs
-keeping once step 8 passes.
+Start with a clean, committed revision. Stop if a command fails and
+[check the release status](#recovery) before retrying. Keep the build directory
+from step 4 until both checks in step 8 pass. The GitHub release includes the
+manifest and both distributions, and PyPI serves the same distributions.
 
-1. **Run the checks and decide the version.** The gate runs everything under
-   "Setup and checks" and "Shell checks" on all supported Python versions and
-   must pass before a release starts. It also builds the distributions with
-   `release build` and smoke-tests the installed wheel, so a broken artifact is
-   caught here rather than after the upload.
+1. **Run the checks and decide the version.** Run the
+   [full release gate](#release-checks) before preparing the release. Replace
+   the placeholder with the version you intend to release.
 
-   ```sh
+   ```bash
    version="<CHANGEME version>" # major.minor.patch
 
    scripts/release-check.sh
@@ -446,14 +495,14 @@ keeping once step 8 passes.
 
    Follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) against
    what consumers depend on: the command surface, the exit statuses, the
-   manifest format, the release declaration, and the modules conclear imports
-   as a library (`releasing.artifacts`, `releasing.build` and
-   `releasing.config`). A check that starts rejecting input it used to accept
-   is a major version, even when the rejection is the fix.
+   manifest format, the release declaration, and the modules conclear imports as
+   a library (`releasing.artifacts`, `releasing.build` and `releasing.config`).
+   A check that starts rejecting input it used to accept is a major version,
+   even when the rejection is the fix.
 
 2. **Move the version and the changelog to the new release.**
 
-   ```sh
+   ```bash
    uv run --locked release version bump "${version}"
    uv run --locked release changelog release "${version}"
 
@@ -474,7 +523,7 @@ keeping once step 8 passes.
 3. **Review and commit the release preparation.** The tag will name this
    commit.
 
-   ```sh
+   ```bash
    git diff --check
    git diff
    git add --all
@@ -486,7 +535,7 @@ keeping once step 8 passes.
 
 4. **Build from the committed revision.**
 
-   ```sh
+   ```bash
    dist="${TMPDIR:-/tmp}/releasing-${version}/dist"
    mkdir -p "$(dirname "${dist}")"
 
@@ -497,14 +546,13 @@ keeping once step 8 passes.
    inside that export, so the committed README keeps the relative links that
    work on GitHub and the working tree is never modified. The source
    distribution is built from the export and the wheel from that source
-   distribution; both are checked, and their SHA-256 digests are recorded in
-   `artifacts.json`. The destination itself must not exist beforehand, so a
-   repeat needs `rm -rf "${dist}"` first. The path is predictable rather than
-   random, so the remaining steps can be retyped in another shell.
+   distribution. The build checks both files and records their SHA-256 digests
+   in `artifacts.json`. The destination must not exist. Before repeating the
+   build, see [Recovering an interrupted release](#recovery).
 
 5. **Tag the revision that was built, then publish branch and tag.**
 
-   ```sh
+   ```bash
    uv run --locked release tag create "${version}" \
      --manifest "${dist}/artifacts.json"
    git show "v${version}"
@@ -517,18 +565,14 @@ keeping once step 8 passes.
    and the tag second, and refuses when the branch does not contain the tagged
    commit.
 
-   Before any artifact is uploaded to PyPI and while no GitHub release exists, a
-   tag that named the wrong revision can be removed and the procedure restarted
-   from step 3:
+   If you tagged the wrong commit, stop before uploading and follow the
+   [recovery instructions](#recovery).
 
-   ```sh
-   uv run --locked release tag delete "${version}"
-   ```
+6. **Publish the validated files to PyPI.** Use the hidden prompt to keep the
+   token out of shell history and process arguments. Unset the token even if
+   publication fails.
 
-6. **Publish the validated files to PyPI.** Keep a token out of shell history
-   and process arguments:
-
-   ```sh
+   ```bash
    printf 'PyPI API token: '
    read -rs UV_PUBLISH_TOKEN
    printf '\n'
@@ -540,14 +584,14 @@ keeping once step 8 passes.
    ```
 
    `publish` re-checks every digest against the bytes on disk and uploads
-   exactly the files the manifest names, so an unvalidated file beside them is
-   a refusal rather than an extra upload. A version can be uploaded only once.
-   A broken release cannot be replaced, only
+   exactly the files the manifest names, so an unvalidated file beside them is a
+   refusal rather than an extra upload. A version can be uploaded only once. A
+   broken release cannot be replaced, only
    [yanked](https://pypi.org/help/#yanked), and the fix needs a new version.
 
 7. **Create the GitHub release.**
 
-   ```sh
+   ```bash
    uv run --locked release forge release-create "${version}" \
      --manifest "${dist}/artifacts.json"
    ```
@@ -559,32 +603,71 @@ keeping once step 8 passes.
 
 8. **Verify what PyPI and GitHub now serve.**
 
-   ```sh
+   ```bash
    uv run --locked release verify "${dist}/artifacts.json" \
      --version "${version}"
 
    uv run --locked release status "${version}" \
      --manifest "${dist}/artifacts.json"
+   ```
 
+   `verify` checks the PyPI files against the manifest, tests the version
+   reported by an isolated install and checks that GitHub lists the tag as the
+   latest release. [`status`](./docs/status.md) reports six checks with this
+   manifest. It exits nonzero unless every row is `ok`.
+
+   Only after both commands succeed, remove the temporary release directory.
+
+   ```bash
    rm -rf "${TMPDIR:-/tmp}/releasing-${version}"
    ```
 
-   `verify` answers three questions: does PyPI serve files for this version
-   whose digests match the manifest, does an isolated install of that version
-   report it, and does GitHub report the tag as the latest release. `status`
-   reports the same release as six separate steps and exits non-zero while any
-   of them is unfinished, which is also how to resume after an interruption at
-   any point above.
 
-If the temporary directory is lost mid-release, repeat step 4 while nothing has
-been uploaded yet. After the upload, fetch the published files into `${dist}`
-and record them there instead, then continue with step 7:
+### Recovering an interrupted release<a id="recovery"></a>
 
-```sh
-uv run --locked release artifacts manifest \
-  "${dist}"/*.tar.gz "${dist}"/*.whl \
-  --revision "${revision}" --out "${dist}/artifacts.json"
-```
+In a new Bash session, restore `version` from step 1 and `dist` from step 4
+using the original temporary directory. If you need `revision`, use the release
+preparation commit recorded in step 3. Check that the release tag points to that
+commit if it exists.
+
+Run
+`uv run --locked release status "${version}" --manifest "${dist}/artifacts.json"`
+from step 8. Omit `--manifest` if you no longer have the file. A `pending` step
+is unfinished. Investigate a `problem` before continuing. For `unknown`, restore
+access to the service and check again.
+
+- **Upload outcome uncertain.** Inspect PyPI before retrying. A failed batch may
+  have published some files. Compare the SHA-256 digest of each published file
+  with the original manifest. Stop on any mismatch. The command does not
+  automatically skip existing files. See
+  [Interrupted uploads](./docs/publish.md#interrupted-uploads).
+- **Nothing uploaded and no GitHub release.** If the build directory is lost,
+  repeat step 4 from the same commit. To correct a bad tag, delete it locally
+  and remotely with the command below. If you change the source, repeat the
+  relevant checks and resume at step 3 to record the new commit. Before
+  rebuilding, confirm that any existing output is disposable and remove it with
+  `rm -rf "${dist}"`.
+
+  ```bash
+  uv run --locked release tag delete "${version}"
+  ```
+
+- **Any artifact uploaded or a GitHub release exists.** Keep the tag and
+  validated files. Resume only missing steps. If published content is wrong,
+  prepare a new version.
+- **Both files published to PyPI but the build directory is lost.** Download the
+  published wheel and source distribution into `"${dist}"` and recreate the
+  missing manifest with the original revision. Continue at step 7 if the GitHub
+  release is missing, then verify in step 8.
+
+  ```bash
+  uv run --locked release artifacts manifest \
+    "${dist}"/*.tar.gz "${dist}"/*.whl \
+    --revision "${revision}" --out "${dist}/artifacts.json"
+  ```
+
+
+### Updating consuming projects<a id="consumers"></a>
 
 Consuming projects pin `releasing` in a development dependency group and pick
 the new version up with `uv lock --upgrade-package releasing`. A major version
