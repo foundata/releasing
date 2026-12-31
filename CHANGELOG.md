@@ -14,6 +14,11 @@ and the project adheres to
 
 ## [Unreleased]
 
+- Nothing worth mentioning right now.
+
+
+## [8.1.0] - 2026-12-31
+
 ### Added
 
 - Release DokuWiki plugins and templates with calendar dates, bare Git tags
@@ -507,7 +512,8 @@ and the project adheres to
 - All functionality and files.
 
 
-[unreleased]: https://github.com/foundata/releasing/compare/v8.0.0...HEAD
+[unreleased]: https://github.com/foundata/releasing/compare/v8.1.0...HEAD
+[8.1.0]: https://github.com/foundata/releasing/releases/tag/v8.1.0
 [8.0.0]: https://github.com/foundata/releasing/releases/tag/v8.0.0
 [7.3.1]: https://github.com/foundata/releasing/releases/tag/v7.3.1
 [7.3.0]: https://github.com/foundata/releasing/releases/tag/v7.3.0
